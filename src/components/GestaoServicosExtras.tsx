@@ -23,7 +23,8 @@ import {
   CalendarPlus,
   Database,
   RefreshCw,
-  Info
+  Info,
+  X
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { cn } from '../lib/utils';
@@ -73,6 +74,8 @@ export const GestaoServicosExtras: React.FC<GestaoServicosExtrasProps> = ({
   const [isAssignModalOpen, setIsAssignModalOpen] = useState(false);
   const [isSubmittingExtra, setIsSubmittingExtra] = useState(false);
   const [toastNotification, setToastNotification] = useState<{ message: string; type: 'success' | 'warning' | 'error' } | null>(null);
+  const [isTabBannerDismissed, setIsTabBannerDismissed] = useState(false);
+  const [showTabTips, setShowTabTips] = useState(false);
 
   // PDF Scale States
   const [pdfData, setPdfData] = useState<ScaleData | null>(null);
@@ -872,23 +875,73 @@ export const GestaoServicosExtras: React.FC<GestaoServicosExtrasProps> = ({
       </div>
 
       {/* Tab Efetivo Guidance Warning Banner */}
-      {apiStatus === 'tab_needed' && (
-        <div className="bg-sky-50 border-l-4 border-sky-500 p-4 rounded-xl flex items-start justify-between gap-3 shadow-xs">
-          <div className="flex items-start gap-3">
-            <AlertCircle className="text-sky-600 shrink-0 mt-0.5" size={18} />
-            <div className="text-xs">
-              <h4 className="font-bold text-sky-950">Chave validada! Renomeie a aba da sua planilha para "Efetivo"</h4>
-              <p className="text-sky-900/90 mt-0.5 leading-relaxed">
-                O token <strong>000</strong> foi reconhecido com sucesso pelo Google Apps Script. Para que o script consiga ler os militares e salvar os extras, a sua planilha Google precisa ter a aba com o nome exato <strong>Efetivo</strong>.
-              </p>
+      {apiStatus === 'tab_needed' && !isTabBannerDismissed && (
+        <div className="bg-sky-50 border-l-4 border-sky-500 p-4 rounded-xl space-y-3 shadow-xs">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex items-start gap-3">
+              <AlertCircle className="text-sky-600 shrink-0 mt-0.5" size={18} />
+              <div className="text-xs">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <h4 className="font-bold text-sky-950">Aba "Efetivo" necessária na planilha Google</h4>
+                  <span className="text-[10px] font-semibold px-2 py-0.5 bg-emerald-100 text-emerald-800 rounded-md">
+                    Token 000 Validado
+                  </span>
+                </div>
+                <p className="text-sky-900/90 mt-1 leading-relaxed">
+                  O script conectou com sucesso, mas a API retornou que ainda não encontrou a aba chamada <strong>Efetivo</strong>.
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2 shrink-0 self-end sm:self-auto">
+              <button
+                onClick={() => syncWithGoogleSpreadsheet(true)}
+                disabled={apiStatus === 'loading'}
+                className="px-3 py-1.5 bg-sky-700 hover:bg-sky-800 text-white rounded-lg text-xs font-bold transition-all shadow-xs flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                title="Verificar novamente se a aba já foi reconhecida"
+              >
+                <RefreshCw size={12} className={apiStatus === 'loading' ? 'animate-spin' : ''} />
+                Verificar Novamente
+              </button>
+              <button
+                onClick={() => setShowTabTips(!showTabTips)}
+                className="px-2.5 py-1.5 bg-white border border-sky-300 hover:bg-sky-100/70 text-sky-900 rounded-lg text-xs font-semibold transition-colors cursor-pointer"
+              >
+                {showTabTips ? "Ocultar Dicas" : "Já Salvei? Ver Dicas"}
+              </button>
+              <button
+                onClick={() => setIsTabBannerDismissed(true)}
+                className="p-1.5 text-sky-700/60 hover:text-sky-900 hover:bg-sky-200/50 rounded-lg transition-colors cursor-pointer"
+                title="Dispensar aviso e continuar trabalhando"
+              >
+                <X size={15} />
+              </button>
             </div>
           </div>
-          <button
-            onClick={() => setIsConfigModalOpen(true)}
-            className="px-3 py-1.5 bg-sky-700 hover:bg-sky-800 text-white rounded-lg text-xs font-bold transition-colors shrink-0 cursor-pointer shadow-xs"
-          >
-            Como Renomear a Aba
-          </button>
+
+          {/* Quick tips dropdown if user already renamed */}
+          {showTabTips && (
+            <div className="bg-white/95 border border-sky-200 rounded-xl p-3 text-[11px] text-sky-950 space-y-2">
+              <p className="font-bold text-sky-950 flex items-center gap-1.5">
+                <Info size={13} className="text-sky-600" />
+                Se você já salvou a aba como "Efetivo", confira estes 3 pontos frequentes:
+              </p>
+              <ul className="list-disc list-inside space-y-1.5 text-sky-900/90 pl-1 leading-relaxed">
+                <li>
+                  <strong>Espaço invisível no final:</strong> Se ao digitar você colocou um espaço (ex: <code>"Efetivo "</code>), o script não acha. Dê duplo clique na aba inferior, aperte <em>Backspace</em> no final para garantir que não tem espaços e dê <em>Enter</em>.
+                </li>
+                <li>
+                  <strong>Guia no rodapé vs Nome do arquivo:</strong> O nome no topo do Google Drive é o nome do arquivo. A aba necessária é a <strong>guia na barra inferior (rodapé)</strong> da planilha (onde fica <em>"Página1"</em>).
+                </li>
+                <li>
+                  <strong>Planilha vinculada:</strong> Certifique-se de que a aba "Efetivo" foi criada na mesma planilha de onde foi gerado o link da Web App (menu <em>Extensões &gt; Apps Script</em>).
+                </li>
+                <li>
+                  <strong>Solução Inteligente:</strong> Clique no botão <button onClick={() => setIsConfigModalOpen(true)} className="text-sky-700 font-bold underline cursor-pointer">Configurar Planilha</button> e copie o <strong>Script Inteligente</strong> que aceita qualquer nome ou usa a primeira aba automaticamente!
+                </li>
+              </ul>
+            </div>
+          )}
         </div>
       )}
 
