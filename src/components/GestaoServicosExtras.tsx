@@ -39,6 +39,11 @@ import {
   DEFAULT_APPS_SCRIPT_URL
 } from '../services/googleSheetsExtrasService';
 import { getEfetivo } from '../services/efetivoDatabase';
+import {
+  subscribeExtrasRegistros,
+  fsSyncExtrasRegistros,
+} from '../services/firestoreSyncService';
+import { uploadFileToFirebaseStorage } from '../services/firebaseStorageService';
 import { GoogleSheetsConfigModal } from './GoogleSheetsConfigModal';
 import { AtribuirExtraFuturoModal } from './AtribuirExtraFuturoModal';
 
@@ -53,10 +58,12 @@ const cleanName = (name: string): string => {
 
 interface GestaoServicosExtrasProps {
   initialData?: SoldierService[];
+  firebaseUserId?: string;
 }
 
 export const GestaoServicosExtras: React.FC<GestaoServicosExtrasProps> = ({
   initialData = [],
+  firebaseUserId,
 }) => {
   const [data, setData] = useState<SoldierService[]>(initialData);
   const [fileName, setFileName] = useState<string | null>(null);
@@ -112,6 +119,57 @@ export const GestaoServicosExtras: React.FC<GestaoServicosExtrasProps> = ({
     syncWithGoogleSpreadsheet(false);
   }, []);
 
+  // Subscribe to Firestore extras_registros when signed in
+  useEffect(() => {
+    if (!firebaseUserId) return;
+    const unsub = subscribeExtrasRegistros(firebaseUserId, (cloudItems) => {
+      if (cloudItems.length === 0) return;
+      setData((prev) => {
+        const mergedMap = new Map<string, SoldierService>();
+        prev.forEach((s) => mergedMap.set(cleanName(s.name), s));
+        cloudItems.forEach((c) => {
+          const key = cleanName(c.name);
+          const existing = mergedMap.get(key);
+          if (!existing) {
+            mergedMap.set(key, c);
+          } else {
+            const allD = [...existing.allServices];
+            c.allServices.forEach((d) => {
+              if (!allD.some((x) => x.getTime() === d.getTime())) allD.push(d);
+            });
+            allD.sort((a, b) => a.getTime() - b.getTime());
+            const mergedHistory = [...existing.history];
+            c.history.forEach((h) => {
+              if (!mergedHistory.some((mh) => mh.original === h.original)) {
+                mergedHistory.push(h);
+              }
+            });
+            const mergedFuture = [...(existing.futureExtras || [])];
+            (c.futureExtras || []).forEach((f) => {
+              if (!mergedFuture.some((mf) => mf.original === f.original)) {
+                mergedFuture.push(f);
+              }
+            });
+            mergedMap.set(key, {
+              ...existing,
+              allServices: allD,
+              lastService:
+                c.lastService && (!existing.lastService || c.lastService > existing.lastService)
+                  ? c.lastService
+                  : existing.lastService,
+              history: mergedHistory,
+              futureExtras: mergedFuture,
+            });
+          }
+        });
+        const merged = Array.from(mergedMap.values());
+        saveLocalExtrasData(merged);
+        return merged;
+      });
+    });
+    return () => unsub();
+  }, [firebaseUserId]);
+
   // Sync function
   const syncWithGoogleSpreadsheet = async (isManual = false) => {
     setApiStatus('loading');
@@ -119,9 +177,11 @@ export const GestaoServicosExtras: React.FC<GestaoServicosExtrasProps> = ({
     try {
       const res = await fetchSpreadsheetData();
       if (res.success && res.data && res.data.length > 0) {
+        let syncedSnapshot: SoldierService[] = [];
         setData(prev => {
           if (prev.length === 0) {
             saveLocalExtrasData(res.data!);
+            syncedSnapshot = res.data!;
             return res.data!;
           }
           // Merge fetched data with current local data
@@ -149,8 +209,14 @@ export const GestaoServicosExtras: React.FC<GestaoServicosExtrasProps> = ({
           });
           const finalArr = Array.from(mergedMap.values());
           saveLocalExtrasData(finalArr);
+          syncedSnapshot = finalArr;
           return finalArr;
         });
+        if (firebaseUserId && syncedSnapshot.length > 0) {
+          fsSyncExtrasRegistros(firebaseUserId, syncedSnapshot).catch((e) =>
+            console.warn('Sync extras Firestore:', e)
+          );
+        }
         setApiStatus('connected');
         if (isManual) {
           showToast(`${res.data.length} militares e escalas sincronizados com a planilha Google!`, 'success');
@@ -352,6 +418,12 @@ export const GestaoServicosExtras: React.FC<GestaoServicosExtrasProps> = ({
       const updated = recordFutureExtraLocal(data, soldierNames, futureDate, note);
       setData(updated);
 
+      if (firebaseUserId) {
+        const cleanSet = new Set(soldierNames.map(cleanName));
+        const affected = updated.filter((s) => cleanSet.has(cleanName(s.name)));
+        await fsSyncExtrasRegistros(firebaseUserId, affected);
+      }
+
       const formattedDate = futureDate.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit', year: 'numeric' });
 
       // 2. Automatically sync to Google Spreadsheet API
@@ -408,6 +480,9 @@ export const GestaoServicosExtras: React.FC<GestaoServicosExtrasProps> = ({
     if (!file) return;
     setIsAnalyzingPdf(true);
     setPdfError(null);
+    const storagePromise = firebaseUserId
+      ? uploadFileToFirebaseStorage(file, 'extras')
+      : Promise.resolve(null);
     try {
       const result = await parseEscalaPDF(file);
       if (!result || !result.soldiers || result.soldiers.length === 0) {
@@ -418,11 +493,20 @@ export const GestaoServicosExtras: React.FC<GestaoServicosExtrasProps> = ({
       setActiveTab('pdf');
       const currentDay = new Date().getDate();
       setTargetDate(currentDay);
+
+      const uploadRes = await storagePromise;
+      if (uploadRes) {
+        if (uploadRes.success) {
+          showToast(`Escala PDF analisada e salva no Firebase Storage (${file.name}).`, 'success');
+        } else if (uploadRes.error) {
+          showToast(`Escala PDF lida, mas o Firebase Storage informou: ${uploadRes.error}`, 'warning');
+        }
+      }
     } catch (error) {
       console.error("PDF Parsing error:", error);
       const msg = error instanceof Error ? error.message : "Erro desconhecido ao ler o PDF.";
       setPdfError(msg);
-      alert("Erro ao processar PDF: " + msg);
+      showToast(`Erro ao processar PDF: ${msg}`, 'error');
     } finally {
       setIsAnalyzingPdf(false);
     }
@@ -444,6 +528,13 @@ export const GestaoServicosExtras: React.FC<GestaoServicosExtrasProps> = ({
 
   const processFile = (file: File) => {
     setFileName(file.name);
+    if (firebaseUserId) {
+      uploadFileToFirebaseStorage(file, 'extras').then((uploadRes) => {
+        if (!uploadRes.success && uploadRes.error) {
+          showToast(`Aviso do Firebase Storage: ${uploadRes.error}`, 'warning');
+        }
+      });
+    }
     const reader = new FileReader();
     reader.onload = (evt) => {
       const bstr = evt.target?.result;
@@ -554,6 +645,11 @@ export const GestaoServicosExtras: React.FC<GestaoServicosExtrasProps> = ({
 
       setData(parsedData);
       saveLocalExtrasData(parsedData);
+      if (firebaseUserId && parsedData.length > 0) {
+        fsSyncExtrasRegistros(firebaseUserId, parsedData).catch((e) =>
+          console.warn('Sync excel extras Firestore:', e)
+        );
+      }
       showToast(`${parsedData.length} militares carregados da planilha Excel!`, 'success');
     };
     reader.readAsBinaryString(file);
@@ -774,28 +870,28 @@ export const GestaoServicosExtras: React.FC<GestaoServicosExtrasProps> = ({
   return (
     <div className="space-y-6">
       {/* Module Title Bar */}
-      <div className="bg-white p-6 rounded-2xl border border-line shadow-xs flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-        <div>
-          <div className="flex items-center gap-2">
-            <div className="w-9 h-9 rounded-xl bg-amber-600 text-white flex items-center justify-center shadow-xs">
-              <CalendarCheck size={18} />
-            </div>
-            <h2 className="text-xl font-bold text-ink">
+      <div className="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-xs flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+        <div className="flex items-start sm:items-center gap-3.5">
+          <div className="w-10 h-10 rounded-xl bg-[#0F2447] text-white flex items-center justify-center shrink-0">
+            <CalendarCheck size={19} />
+          </div>
+          <div>
+            <h2 className="text-lg font-bold text-slate-900">
               Gestão de Serviços Extras
             </h2>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Banco de dados conectado à Planilha Google (API), atribuição automática de extras futuros e fila de prioridade.
+            </p>
           </div>
-          <p className="text-xs text-ink/60 mt-1">
-            Banco de dados conectado à Planilha Google (API), atribuição automática de extras futuros e fila de prioridade por antiguidade.
-          </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5">
+        <div className="flex flex-wrap items-center gap-2">
           {/* Google Sheets API Status Pill */}
-          <div className="flex items-center bg-slate-50 border border-line p-1 rounded-xl shadow-2xs">
+          <div className="flex items-center bg-slate-50 border border-slate-200 p-1 rounded-xl">
             <button
               type="button"
               onClick={() => setIsConfigModalOpen(true)}
-              className="flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-semibold hover:bg-slate-200/60 transition-colors cursor-pointer"
+              className="flex items-center gap-2 px-3 py-1 rounded-lg text-xs font-semibold hover:bg-slate-200/60 transition-colors cursor-pointer"
               title="Configurações e status da planilha via API"
             >
               <Database size={14} className={
@@ -803,16 +899,16 @@ export const GestaoServicosExtras: React.FC<GestaoServicosExtrasProps> = ({
                 apiStatus === 'token_needed' ? 'text-amber-600' :
                 apiStatus === 'tab_needed' ? 'text-sky-600' :
                 apiStatus === 'loading' ? 'text-blue-600 animate-pulse' :
-                'text-ink/60'
+                'text-slate-500'
               } />
-              <span className="text-ink hidden sm:inline">Planilha API</span>
+              <span className="text-slate-700 hidden sm:inline">Planilha API</span>
               <span className={cn(
-                "text-[10px] px-2 py-0.5 rounded-full font-bold uppercase",
+                "text-[10px] px-2 py-0.5 rounded-md font-bold uppercase",
                 apiStatus === 'connected' ? "bg-emerald-100 text-emerald-800" :
                 apiStatus === 'token_needed' ? "bg-amber-100 text-amber-900" :
                 apiStatus === 'tab_needed' ? "bg-sky-100 text-sky-900" :
                 apiStatus === 'loading' ? "bg-blue-100 text-blue-800" :
-                "bg-slate-200 text-ink/70"
+                "bg-slate-200 text-slate-700"
               )}>
                 {apiStatus === 'connected' ? 'Conectada' :
                  apiStatus === 'token_needed' ? 'Token Pendente' :
@@ -825,10 +921,10 @@ export const GestaoServicosExtras: React.FC<GestaoServicosExtrasProps> = ({
               type="button"
               onClick={() => syncWithGoogleSpreadsheet(true)}
               disabled={apiStatus === 'loading'}
-              className="p-1.5 text-ink/50 hover:text-ink hover:bg-slate-200/60 rounded-lg transition-colors cursor-pointer"
+              className="p-1.5 text-slate-500 hover:text-slate-800 hover:bg-slate-200/60 rounded-lg transition-colors cursor-pointer"
               title="Recarregar dados da planilha Google agora"
             >
-              <RefreshCw size={13} className={apiStatus === 'loading' ? 'animate-spin text-emerald-900' : ''} />
+              <RefreshCw size={13} className={apiStatus === 'loading' ? 'animate-spin text-[#0F2447]' : ''} />
             </button>
           </div>
 
@@ -836,11 +932,11 @@ export const GestaoServicosExtras: React.FC<GestaoServicosExtrasProps> = ({
           <button
             onClick={() => setIsAssignModalOpen(true)}
             disabled={getTargetSoldiersForAssignment().length === 0}
-            className="flex items-center gap-2 px-4 py-2 bg-amber-600 hover:bg-amber-700 text-white rounded-xl text-xs font-bold transition-all shadow-xs cursor-pointer disabled:opacity-40"
+            className="flex items-center gap-1.5 px-4 py-2 bg-[#0F2447] hover:bg-[#173363] text-white rounded-xl text-xs font-semibold transition-colors shadow-2xs cursor-pointer disabled:opacity-40"
           >
-            <CalendarPlus size={15} />
+            <CalendarPlus size={14} />
             <span>Atribuir Extra Futuro</span>
-            <span className="bg-amber-900/50 text-amber-100 text-[10px] px-1.5 py-0.5 rounded-full font-mono">
+            <span className="bg-white/20 text-white text-[10px] px-1.5 py-0.5 rounded-md font-mono tabular-nums">
               {selectedSoldierNames.length > 0 
                 ? `${selectedSoldierNames.length} sel.` 
                 : (activeTab === 'pdf' ? `${getAvailableSoldiers().length} aptos` : `${filteredData.length} filt.`)}
@@ -848,7 +944,7 @@ export const GestaoServicosExtras: React.FC<GestaoServicosExtrasProps> = ({
           </button>
 
           <label className={cn(
-            "flex items-center gap-2 px-3.5 py-2 bg-emerald-950 text-white rounded-xl text-xs font-semibold hover:bg-emerald-900 transition-all cursor-pointer shadow-xs",
+            "flex items-center gap-1.5 px-3.5 py-2 bg-[#526782] text-white rounded-xl text-xs font-semibold hover:bg-[#43566E] transition-colors cursor-pointer shadow-2xs",
             isAnalyzingPdf && "opacity-50 cursor-not-allowed"
           )}>
             <FileText size={14} />
@@ -856,7 +952,7 @@ export const GestaoServicosExtras: React.FC<GestaoServicosExtrasProps> = ({
             <input type="file" className="hidden" accept=".pdf" onChange={handlePdfUpload} disabled={isAnalyzingPdf} />
           </label>
 
-          <label className="flex items-center gap-2 px-3.5 py-2 bg-white border border-line text-ink rounded-xl text-xs font-semibold hover:bg-slate-50 transition-all cursor-pointer shadow-xs">
+          <label className="flex items-center gap-1.5 px-3.5 py-2 bg-white border border-slate-200 text-slate-700 rounded-xl text-xs font-semibold hover:bg-slate-50 transition-colors cursor-pointer">
             <FileUp size={14} />
             Excel
             <input type="file" className="hidden" accept=".xlsx, .xls" onChange={handleFileUpload} />
@@ -865,7 +961,7 @@ export const GestaoServicosExtras: React.FC<GestaoServicosExtrasProps> = ({
           {(data.length > 0 || pdfData) && (
             <button 
               onClick={exportToPDF}
-              className="flex items-center gap-1.5 px-3 py-2 bg-slate-100 hover:bg-slate-200 text-ink rounded-xl text-xs font-semibold transition-all shadow-2xs cursor-pointer"
+              className="flex items-center gap-1.5 px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-semibold transition-colors cursor-pointer"
             >
               <FileDown size={14} />
               PDF
@@ -876,7 +972,7 @@ export const GestaoServicosExtras: React.FC<GestaoServicosExtrasProps> = ({
 
       {/* Tab Efetivo Guidance Warning Banner */}
       {apiStatus === 'tab_needed' && !isTabBannerDismissed && (
-        <div className="bg-sky-50 border-l-4 border-sky-500 p-4 rounded-xl space-y-3 shadow-xs">
+        <div className="bg-sky-50 border border-sky-200 p-4 rounded-2xl space-y-3 shadow-xs">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div className="flex items-start gap-3">
               <AlertCircle className="text-sky-600 shrink-0 mt-0.5" size={18} />
@@ -897,7 +993,7 @@ export const GestaoServicosExtras: React.FC<GestaoServicosExtrasProps> = ({
               <button
                 onClick={() => syncWithGoogleSpreadsheet(true)}
                 disabled={apiStatus === 'loading'}
-                className="px-3 py-1.5 bg-sky-700 hover:bg-sky-800 text-white rounded-lg text-xs font-bold transition-all shadow-xs flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                className="px-3 py-1.5 bg-[#0F2447] hover:bg-[#173363] text-white rounded-lg text-xs font-semibold transition-colors shadow-xs flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
                 title="Verificar novamente se a aba já foi reconhecida"
               >
                 <RefreshCw size={12} className={apiStatus === 'loading' ? 'animate-spin' : ''} />
@@ -947,7 +1043,7 @@ export const GestaoServicosExtras: React.FC<GestaoServicosExtrasProps> = ({
 
       {/* Token Guidance Warning Banner if API_TOKEN is needed */}
       {apiStatus === 'token_needed' && (
-        <div className="bg-amber-50 border-l-4 border-amber-500 p-4 rounded-xl flex items-start justify-between gap-3 shadow-xs">
+        <div className="bg-amber-50 border border-amber-200 p-4 rounded-2xl flex items-start justify-between gap-3 shadow-xs">
           <div className="flex items-start gap-3">
             <AlertCircle className="text-amber-600 shrink-0 mt-0.5" size={18} />
             <div className="text-xs">
@@ -967,7 +1063,7 @@ export const GestaoServicosExtras: React.FC<GestaoServicosExtrasProps> = ({
       )}
 
       {pdfError && (
-        <div className="bg-red-50 border-l-4 border-red-500 p-4 rounded-xl flex items-start gap-3 shadow-xs">
+        <div className="bg-red-50 border border-red-200 p-4 rounded-2xl flex items-start gap-3 shadow-xs">
           <AlertCircle className="text-red-500 shrink-0 mt-0.5" size={18} />
           <div className="flex-1">
             <h4 className="text-sm font-semibold text-red-800">Falha ao Analisar a Escala PDF</h4>
@@ -1004,7 +1100,7 @@ export const GestaoServicosExtras: React.FC<GestaoServicosExtrasProps> = ({
           <div className="flex flex-wrap gap-3 justify-center">
             <button
               onClick={() => syncWithGoogleSpreadsheet(true)}
-              className="bg-emerald-950 text-white px-5 py-2.5 rounded-xl font-semibold text-xs hover:bg-emerald-900 transition-colors cursor-pointer shadow-xs flex items-center gap-2"
+              className="bg-[#0F2447] text-white px-5 py-2.5 rounded-xl font-semibold text-xs hover:bg-[#173363] transition-colors cursor-pointer shadow-xs flex items-center gap-2"
             >
               <RefreshCw size={14} className={apiStatus === 'loading' ? 'animate-spin' : ''} />
               Sincronizar Planilha via API
@@ -1028,7 +1124,7 @@ export const GestaoServicosExtras: React.FC<GestaoServicosExtrasProps> = ({
                 onClick={() => setActiveTab('ranking')}
                 className={cn(
                   "px-4 py-2 rounded-lg text-xs font-semibold transition-all flex items-center gap-2 whitespace-nowrap cursor-pointer",
-                  activeTab === 'ranking' ? "bg-emerald-950 text-white shadow-xs" : "text-ink/60 hover:text-ink hover:bg-slate-50"
+                  activeTab === 'ranking' ? "bg-[#0F2447] text-white shadow-xs" : "text-ink/60 hover:text-ink hover:bg-slate-50"
                 )}
               >
                 <ArrowUpDown size={14} />
@@ -1038,7 +1134,7 @@ export const GestaoServicosExtras: React.FC<GestaoServicosExtrasProps> = ({
                 onClick={() => setActiveTab('pdf')}
                 className={cn(
                   "px-4 py-2 rounded-lg text-xs font-semibold transition-all flex items-center gap-2 whitespace-nowrap cursor-pointer",
-                  activeTab === 'pdf' ? "bg-emerald-950 text-white shadow-xs" : "text-ink/60 hover:text-ink hover:bg-slate-50"
+                  activeTab === 'pdf' ? "bg-[#0F2447] text-white shadow-xs" : "text-ink/60 hover:text-ink hover:bg-slate-50"
                 )}
               >
                 <Brain size={14} />
@@ -1048,7 +1144,7 @@ export const GestaoServicosExtras: React.FC<GestaoServicosExtrasProps> = ({
                 onClick={() => setActiveTab('data')}
                 className={cn(
                   "px-4 py-2 rounded-lg text-xs font-semibold transition-all flex items-center gap-2 whitespace-nowrap cursor-pointer",
-                  activeTab === 'data' ? "bg-emerald-950 text-white shadow-xs" : "text-ink/60 hover:text-ink hover:bg-slate-50"
+                  activeTab === 'data' ? "bg-[#0F2447] text-white shadow-xs" : "text-ink/60 hover:text-ink hover:bg-slate-50"
                 )}
               >
                 <Users size={14} />
@@ -1080,7 +1176,7 @@ export const GestaoServicosExtras: React.FC<GestaoServicosExtrasProps> = ({
                 <input 
                   type="text" 
                   placeholder="Pesquisar militar no filtro..."
-                  className="w-full pl-9 pr-4 py-2 bg-white border border-line rounded-xl focus:outline-hidden focus:ring-2 focus:ring-emerald-950/20 text-xs shadow-xs"
+                  className="w-full pl-9 pr-4 py-2 bg-white border border-line rounded-xl focus:outline-hidden focus:ring-2 focus:ring-[#0F2447]/20 text-xs shadow-xs"
                   value={searchTerm}
                   onChange={(e) => setSearchTerm(e.target.value)}
                 />
@@ -1097,7 +1193,7 @@ export const GestaoServicosExtras: React.FC<GestaoServicosExtrasProps> = ({
                   onClick={() => setFilterExtraStatus('todos')}
                   className={cn(
                     "px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-all cursor-pointer",
-                    filterExtraStatus === 'todos' ? "bg-emerald-950 text-white shadow-xs" : "bg-slate-100 text-ink/70 hover:bg-slate-200"
+                    filterExtraStatus === 'todos' ? "bg-[#0F2447] text-white shadow-xs" : "bg-slate-100 text-ink/70 hover:bg-slate-200"
                   )}
                 >
                   Todos ({data.length})
@@ -1116,7 +1212,7 @@ export const GestaoServicosExtras: React.FC<GestaoServicosExtrasProps> = ({
                   onClick={() => setFilterExtraStatus('sem_futuro')}
                   className={cn(
                     "px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-all cursor-pointer",
-                    filterExtraStatus === 'sem_futuro' ? "bg-emerald-950 text-white shadow-xs" : "bg-slate-100 text-ink/70 hover:bg-slate-200"
+                    filterExtraStatus === 'sem_futuro' ? "bg-[#0F2447] text-white shadow-xs" : "bg-slate-100 text-ink/70 hover:bg-slate-200"
                   )}
                 >
                   Sem Extra Futuro ({data.filter(s => (!s.futureExtras || s.futureExtras.length === 0) && (!s.history || !s.history.some(h => h.isFuture))).length})
@@ -1125,7 +1221,7 @@ export const GestaoServicosExtras: React.FC<GestaoServicosExtrasProps> = ({
                   onClick={() => setFilterExtraStatus('sem_registro')}
                   className={cn(
                     "px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-all cursor-pointer",
-                    filterExtraStatus === 'sem_registro' ? "bg-emerald-950 text-white shadow-xs" : "bg-slate-100 text-ink/70 hover:bg-slate-200"
+                    filterExtraStatus === 'sem_registro' ? "bg-[#0F2447] text-white shadow-xs" : "bg-slate-100 text-ink/70 hover:bg-slate-200"
                   )}
                 >
                   Sem Registro ({data.filter(s => !s.lastService && (!s.history || s.history.length === 0)).length})

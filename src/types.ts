@@ -112,7 +112,6 @@ export interface DashboardMetrics {
   aptosExtra: number;
   taxaProntidao: number; // porcentagem
   distribuicaoPostos: { posto: string; quantidade: number; percentual: number }[];
-  militaresServicoHoje: EfetivoMilitar[];
   ultimosAvisos: { id: string; tipo: 'info' | 'alerta' | 'urgente'; titulo: string; data: string; descricao: string }[];
 }
 
@@ -172,6 +171,31 @@ export interface DispensaMedicaLTS {
   situacao: 'Em Andamento' | 'Concluída' | 'Prevista';
   observacoes?: string;
   documentoOrigem?: string; // Nome do arquivo PDF ou JPG anexado
+  documentoUrl?: string; // URL de download no Firebase Storage
+  storagePath?: string; // Caminho no bucket do Firebase Storage
+  criadoEm: string;
+}
+
+export interface OperacaoSupervisor {
+  id: string;
+  nomeOperacao: string;
+  data: string; // YYYY-MM-DD
+  observacao?: string;
+  criadoEm: string;
+}
+
+export interface SupervisorOficial {
+  id: string;
+  matricula: string;
+  postoGraduacao: PostoGraduacao;
+  nomeGuerra: string;
+  nomeCompleto: string;
+  funcao: string;
+  contato: string;
+  ativoNaEscala: boolean;
+  ultimaOperacaoNome?: string;
+  ultimaOperacaoData?: string; // YYYY-MM-DD
+  historicoOperacoes: OperacaoSupervisor[];
   criadoEm: string;
 }
 

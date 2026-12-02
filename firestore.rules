@@ -1,0 +1,420 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net: default-deny everything unless explicitly allowed below
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // =========================================================================
+    // Global Hardened Primitives
+    // =========================================================================
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isOwner(ownerId) {
+      return isVerifiedUser() && ownerId == request.auth.uid;
+    }
+
+    function isValidPostoGraduacao(val) {
+      return val is string && val in [
+        'Cel', 'Ten-Cel', 'Maj', 'Cap', '1º Ten', '2º Ten',
+        'Subten', '1º Sgt', '2º Sgt', '3º Sgt', 'Cb', 'Sd'
+      ];
+    }
+
+    function isValidOficialPosto(val) {
+      return val is string && val in ['Cel', 'Ten-Cel', 'Maj', 'Cap', '1º Ten', '2º Ten'];
+    }
+
+    function isOptionalBoundedString(data, key, maxLen) {
+      return !(key in data) || (data[key] is string && data[key].size() <= maxLen);
+    }
+
+    function isRequiredBoundedString(data, key, minLen, maxLen) {
+      return key in data && data[key] is string && data[key].size() >= minLen && data[key].size() <= maxLen;
+    }
+
+    // =========================================================================
+    // Entity Validation Blueprints (verbatim bounds from firebase-blueprint.json)
+    // =========================================================================
+    function isValidUserProfile(data) {
+      return data.keys().hasAll(['uid', 'displayName', 'email', 'role', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'email', 'role', 'createdAt', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.uid == request.auth.uid
+        && isRequiredBoundedString(data, 'displayName', 1, 120)
+        && isRequiredBoundedString(data, 'email', 3, 200)
+        && data.role == 'user'
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidEfetivoMilitar(data) {
+      return data.keys().hasAll([
+          'ownerId', 'matricula', 'postoGraduacao', 'nomeGuerra',
+          'nomeCompleto', 'situacao', 'funcao', 'contato',
+          'dataAdmissao', 'escalaTipo', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'matricula', 'postoGraduacao', 'nomeGuerra',
+          'nomeCompleto', 'situacao', 'localEscala', 'funcao',
+          'contato', 'dataAdmissao', 'escalaTipo', 'grupoEscala',
+          'observacao', 'dataRetorno', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && isRequiredBoundedString(data, 'matricula', 1, 32)
+        && isValidPostoGraduacao(data.postoGraduacao)
+        && isRequiredBoundedString(data, 'nomeGuerra', 1, 80)
+        && isRequiredBoundedString(data, 'nomeCompleto', 1, 160)
+        && isRequiredBoundedString(data, 'situacao', 1, 80)
+        && isOptionalBoundedString(data, 'localEscala', 80)
+        && isRequiredBoundedString(data, 'funcao', 0, 120)
+        && isRequiredBoundedString(data, 'contato', 0, 40)
+        && isRequiredBoundedString(data, 'dataAdmissao', 0, 20)
+        && (data.escalaTipo is string && data.escalaTipo in ['SOLO', 'FT', '24H', 'ADMIN', 'EXPEDIENTE'])
+        && isOptionalBoundedString(data, 'grupoEscala', 40)
+        && isOptionalBoundedString(data, 'observacao', 500)
+        && isOptionalBoundedString(data, 'dataRetorno', 20)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPrevisaoFerias(data) {
+      return data.keys().hasAll([
+          'ownerId', 'matricula', 'nome', 'posto',
+          'ano', 'mesPrevisto', 'situacao', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'matricula', 'nome', 'nomeGuerra', 'posto',
+          'ano', 'anoReferencia', 'mesPrevisto', 'periodoDias',
+          'dataInicio', 'dataFim', 'situacao', 'observacao',
+          'categoria', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && isRequiredBoundedString(data, 'matricula', 1, 32)
+        && isRequiredBoundedString(data, 'nome', 1, 160)
+        && isOptionalBoundedString(data, 'nomeGuerra', 80)
+        && isValidPostoGraduacao(data.posto)
+        && (data.ano is int && data.ano >= 2020 && data.ano <= 2040)
+        && (!('anoReferencia' in data) || (data.anoReferencia is int && data.anoReferencia >= 2015 && data.anoReferencia <= 2040))
+        && isRequiredBoundedString(data, 'mesPrevisto', 1, 32)
+        && (!('periodoDias' in data) || (data.periodoDias is int && data.periodoDias >= 1 && data.periodoDias <= 90))
+        && isOptionalBoundedString(data, 'dataInicio', 20)
+        && isOptionalBoundedString(data, 'dataFim', 20)
+        && (data.situacao is string && data.situacao in ['Prevista', 'Em Gozo', 'Concluída', 'Interrompida'])
+        && isOptionalBoundedString(data, 'observacao', 500)
+        && (!('categoria' in data) || (data.categoria is string && data.categoria in ['Operacional', 'Administrativo', 'P2', 'Oficiais', 'À Disposição']))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidDispensaMedicaLTS(data) {
+      return data.keys().hasAll([
+          'ownerId', 'matricula', 'nome', 'postoGraduacao',
+          'tipo', 'diasAfastamento', 'dataInicio', 'dataFimPrevista',
+          'situacao', 'criadoEm', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'matricula', 'nome', 'nomeGuerra', 'postoGraduacao',
+          'tipo', 'diasAfastamento', 'dataInicio', 'dataFimPrevista',
+          'cid', 'descricaoCid', 'medicoOuJunta', 'situacao',
+          'observacoes', 'documentoOrigem', 'documentoUrl', 'storagePath',
+          'criadoEm', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && isRequiredBoundedString(data, 'matricula', 1, 32)
+        && isRequiredBoundedString(data, 'nome', 1, 160)
+        && isOptionalBoundedString(data, 'nomeGuerra', 80)
+        && isValidPostoGraduacao(data.postoGraduacao)
+        && (data.tipo is string && data.tipo in ['LTS', 'Dispensa Médica', 'Licença Médica', 'Outro'])
+        && (data.diasAfastamento is int && data.diasAfastamento >= 1 && data.diasAfastamento <= 3650)
+        && isRequiredBoundedString(data, 'dataInicio', 1, 20)
+        && isRequiredBoundedString(data, 'dataFimPrevista', 1, 20)
+        && isOptionalBoundedString(data, 'cid', 20)
+        && isOptionalBoundedString(data, 'descricaoCid', 250)
+        && isOptionalBoundedString(data, 'medicoOuJunta', 150)
+        && (data.situacao is string && data.situacao in ['Em Andamento', 'Concluída', 'Prevista'])
+        && isOptionalBoundedString(data, 'observacoes', 500)
+        && isOptionalBoundedString(data, 'documentoOrigem', 160)
+        && isOptionalBoundedString(data, 'documentoUrl', 1000)
+        && isOptionalBoundedString(data, 'storagePath', 300)
+        && isRequiredBoundedString(data, 'criadoEm', 1, 40)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSupervisorOficial(data) {
+      return data.keys().hasAll([
+          'ownerId', 'matricula', 'postoGraduacao', 'nomeGuerra',
+          'nomeCompleto', 'funcao', 'contato', 'ativoNaEscala',
+          'criadoEm', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'matricula', 'postoGraduacao', 'nomeGuerra',
+          'nomeCompleto', 'funcao', 'contato', 'ativoNaEscala',
+          'ultimaOperacaoNome', 'ultimaOperacaoData', 'criadoEm',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && isRequiredBoundedString(data, 'matricula', 1, 32)
+        && isValidOficialPosto(data.postoGraduacao)
+        && isRequiredBoundedString(data, 'nomeGuerra', 1, 80)
+        && isRequiredBoundedString(data, 'nomeCompleto', 1, 160)
+        && isRequiredBoundedString(data, 'funcao', 0, 120)
+        && isRequiredBoundedString(data, 'contato', 0, 40)
+        && data.ativoNaEscala is bool
+        && isOptionalBoundedString(data, 'ultimaOperacaoNome', 120)
+        && isOptionalBoundedString(data, 'ultimaOperacaoData', 20)
+        && isRequiredBoundedString(data, 'criadoEm', 1, 40)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidOperacaoSupervisor(data) {
+      return data.keys().hasAll([
+          'ownerId', 'supervisorId', 'nomeOperacao', 'data',
+          'criadoEm', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'supervisorId', 'nomeOperacao', 'data',
+          'observacao', 'criadoEm', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && isValidId(data.supervisorId)
+        && isRequiredBoundedString(data, 'nomeOperacao', 1, 120)
+        && isRequiredBoundedString(data, 'data', 1, 20)
+        && isOptionalBoundedString(data, 'observacao', 300)
+        && isRequiredBoundedString(data, 'criadoEm', 1, 40)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidExtrasRegistro(data) {
+      return data.keys().hasAll(['ownerId', 'name', 'historyEntries', 'futureEntries', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'name', 'lastServiceIso', 'historyEntries', 'futureEntries', 'createdAt', 'updatedAt'])
+        && isValidId(data.ownerId)
+        && isRequiredBoundedString(data, 'name', 1, 160)
+        && isOptionalBoundedString(data, 'lastServiceIso', 32)
+        && (data.historyEntries is list && data.historyEntries.size() <= 120 && (data.historyEntries.size() == 0 || (data.historyEntries[0] is string && data.historyEntries[0].size() <= 120)))
+        && (data.futureEntries is list && data.futureEntries.size() <= 40 && (data.futureEntries.size() == 0 || (data.futureEntries[0] is string && data.futureEntries[0].size() <= 160)))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // =========================================================================
+    // Collection Match Rules
+    // =========================================================================
+
+    // Users (Owner-only PII protection; no blanket reads or user enumeration)
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if false;
+      allow create: if isOwner(userId)
+        && isValidId(userId)
+        && isValidUserProfile(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isOwner(userId)
+        && isValidId(userId)
+        && isValidUserProfile(incoming())
+        && incoming().uid == existing().uid
+        && incoming().role == existing().role
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    // Efetivo Militar
+    match /efetivo/{militarId} {
+      allow get: if isValidId(militarId) && isOwner(existing().ownerId);
+      allow list: if isVerifiedUser() && existing().ownerId == request.auth.uid;
+      allow create: if isVerifiedUser()
+        && isValidId(militarId)
+        && isValidEfetivoMilitar(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/users/$(incoming().ownerId));
+      allow update: if isVerifiedUser()
+        && isValidId(militarId)
+        && isValidEfetivoMilitar(incoming())
+        && existing().ownerId == request.auth.uid
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'matricula', 'postoGraduacao', 'nomeGuerra', 'nomeCompleto',
+            'situacao', 'localEscala', 'funcao', 'contato', 'dataAdmissao',
+            'escalaTipo', 'grupoEscala', 'observacao', 'dataRetorno', 'updatedAt'
+          ])
+        );
+      allow delete: if isValidId(militarId) && isOwner(existing().ownerId);
+    }
+
+    // Previsão de Férias
+    match /ferias/{feriasId} {
+      allow get: if isValidId(feriasId) && isOwner(existing().ownerId);
+      allow list: if isVerifiedUser() && existing().ownerId == request.auth.uid;
+      allow create: if isVerifiedUser()
+        && isValidId(feriasId)
+        && isValidPrevisaoFerias(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/users/$(incoming().ownerId));
+      allow update: if isVerifiedUser()
+        && isValidId(feriasId)
+        && isValidPrevisaoFerias(incoming())
+        && existing().ownerId == request.auth.uid
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (existing().situacao != 'Concluída' && incoming().diff(existing()).affectedKeys().hasOnly([
+            'matricula', 'nome', 'nomeGuerra', 'posto', 'ano', 'anoReferencia',
+            'mesPrevisto', 'periodoDias', 'dataInicio', 'dataFim',
+            'situacao', 'observacao', 'categoria', 'updatedAt'
+          ])) ||
+          (existing().situacao == 'Concluída' && incoming().diff(existing()).affectedKeys().hasOnly(['observacao', 'categoria', 'updatedAt']))
+        );
+      allow delete: if isValidId(feriasId) && isOwner(existing().ownerId);
+    }
+
+    // Dispensas Médicas & LTS
+    match /dispensas/{dispensaId} {
+      allow get: if isValidId(dispensaId) && isOwner(existing().ownerId);
+      allow list: if isVerifiedUser() && existing().ownerId == request.auth.uid;
+      allow create: if isVerifiedUser()
+        && isValidId(dispensaId)
+        && isValidDispensaMedicaLTS(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/users/$(incoming().ownerId));
+      allow update: if isVerifiedUser()
+        && isValidId(dispensaId)
+        && isValidDispensaMedicaLTS(incoming())
+        && existing().ownerId == request.auth.uid
+        && incoming().ownerId == existing().ownerId
+        && incoming().criadoEm == existing().criadoEm
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (existing().situacao != 'Concluída' && incoming().diff(existing()).affectedKeys().hasOnly([
+            'matricula', 'nome', 'nomeGuerra', 'postoGraduacao', 'tipo',
+            'diasAfastamento', 'dataInicio', 'dataFimPrevista', 'cid',
+            'descricaoCid', 'medicoOuJunta', 'situacao', 'observacoes',
+            'documentoOrigem', 'documentoUrl', 'storagePath', 'updatedAt'
+          ])) ||
+          (existing().situacao == 'Concluída' && incoming().diff(existing()).affectedKeys().hasOnly(['observacoes', 'updatedAt']))
+        );
+      allow delete: if isValidId(dispensaId) && isOwner(existing().ownerId);
+    }
+
+    // Supervisores (Oficiais concorrentes à escala)
+    match /supervisores/{supervisorId} {
+      allow get: if isValidId(supervisorId) && isOwner(existing().ownerId);
+      allow list: if isVerifiedUser() && existing().ownerId == request.auth.uid;
+      allow create: if isVerifiedUser()
+        && isValidId(supervisorId)
+        && isValidSupervisorOficial(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/users/$(incoming().ownerId));
+      allow update: if isVerifiedUser()
+        && isValidId(supervisorId)
+        && isValidSupervisorOficial(incoming())
+        && existing().ownerId == request.auth.uid
+        && incoming().ownerId == existing().ownerId
+        && incoming().criadoEm == existing().criadoEm
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action: Editar dados cadastrais do oficial supervisor
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'matricula', 'postoGraduacao', 'nomeGuerra', 'nomeCompleto',
+            'funcao', 'contato', 'ativoNaEscala', 'updatedAt'
+          ]) ||
+          // Action: Atualizar resumo da última operação realizada
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'ultimaOperacaoNome', 'ultimaOperacaoData', 'updatedAt'
+          ])
+        );
+      allow delete: if isValidId(supervisorId) && isOwner(existing().ownerId);
+    }
+
+    // Operações de Supervisores (Master Gate vinculada ao oficial supervisor)
+    match /supervisor_operacoes/{operacaoId} {
+      allow get: if isValidId(operacaoId) && isOwner(existing().ownerId);
+      allow list: if isVerifiedUser() && existing().ownerId == request.auth.uid;
+      allow create: if isVerifiedUser()
+        && isValidId(operacaoId)
+        && isValidOperacaoSupervisor(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && existsAfter(/databases/$(database)/documents/supervisores/$(incoming().supervisorId))
+        && getAfter(/databases/$(database)/documents/supervisores/$(incoming().supervisorId)).data.ownerId == request.auth.uid;
+      allow update: if isVerifiedUser()
+        && isValidId(operacaoId)
+        && isValidOperacaoSupervisor(incoming())
+        && existing().ownerId == request.auth.uid
+        && incoming().ownerId == existing().ownerId
+        && incoming().supervisorId == existing().supervisorId
+        && incoming().criadoEm == existing().criadoEm
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'nomeOperacao', 'data', 'observacao', 'updatedAt'
+        ]);
+      allow delete: if isValidId(operacaoId) && isOwner(existing().ownerId);
+    }
+
+    // Registros de Serviços Extras
+    match /extras_registros/{registroId} {
+      allow get: if isValidId(registroId) && isOwner(existing().ownerId);
+      allow list: if isVerifiedUser() && existing().ownerId == request.auth.uid;
+      allow create: if isVerifiedUser()
+        && isValidId(registroId)
+        && isValidExtrasRegistro(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/users/$(incoming().ownerId));
+      allow update: if isVerifiedUser()
+        && isValidId(registroId)
+        && isValidExtrasRegistro(incoming())
+        && existing().ownerId == request.auth.uid
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'lastServiceIso', 'historyEntries', 'futureEntries', 'updatedAt'
+        ]);
+      allow delete: if isValidId(registroId) && isOwner(existing().ownerId);
+    }
+  }
+}

@@ -1,0 +1,503 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Perfil do usuário autenticado via Google no sistema do 4º BPM.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 200
+        },
+        "role": {
+          "type": "string",
+          "enum": ["user"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "displayName", "email", "role", "createdAt", "updatedAt"]
+    },
+    "EfetivoMilitar": {
+      "title": "EfetivoMilitar",
+      "description": "Registro individual de policial militar pertencente ao efetivo do 4º BPM.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "matricula": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32
+        },
+        "postoGraduacao": {
+          "type": "string",
+          "enum": ["Cel", "Ten-Cel", "Maj", "Cap", "1º Ten", "2º Ten", "Subten", "1º Sgt", "2º Sgt", "3º Sgt", "Cb", "Sd"]
+        },
+        "nomeGuerra": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "nomeCompleto": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "situacao": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "localEscala": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "funcao": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "contato": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "dataAdmissao": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "escalaTipo": {
+          "type": "string",
+          "enum": ["SOLO", "FT", "24H", "ADMIN", "EXPEDIENTE"]
+        },
+        "grupoEscala": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "observacao": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "dataRetorno": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "matricula",
+        "postoGraduacao",
+        "nomeGuerra",
+        "nomeCompleto",
+        "situacao",
+        "funcao",
+        "contato",
+        "dataAdmissao",
+        "escalaTipo",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PrevisaoFerias": {
+      "title": "PrevisaoFerias",
+      "description": "Previsão anual ou registro de gozo de férias de um militar.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "matricula": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32
+        },
+        "nome": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "nomeGuerra": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "posto": {
+          "type": "string",
+          "enum": ["Cel", "Ten-Cel", "Maj", "Cap", "1º Ten", "2º Ten", "Subten", "1º Sgt", "2º Sgt", "3º Sgt", "Cb", "Sd"]
+        },
+        "ano": {
+          "type": "integer"
+        },
+        "anoReferencia": {
+          "type": "integer"
+        },
+        "mesPrevisto": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32
+        },
+        "periodoDias": {
+          "type": "integer"
+        },
+        "dataInicio": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "dataFim": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "situacao": {
+          "type": "string",
+          "enum": ["Prevista", "Em Gozo", "Concluída", "Interrompida"]
+        },
+        "observacao": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "categoria": {
+          "type": "string",
+          "enum": ["Operacional", "Administrativo", "P2", "Oficiais", "À Disposição"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "matricula", "nome", "posto", "ano", "mesPrevisto", "situacao", "createdAt", "updatedAt"]
+    },
+    "DispensaMedicaLTS": {
+      "title": "DispensaMedicaLTS",
+      "description": "Registro de dispensa médica, licença de saúde (LTS) ou licença especial.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "matricula": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32
+        },
+        "nome": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "nomeGuerra": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "postoGraduacao": {
+          "type": "string",
+          "enum": ["Cel", "Ten-Cel", "Maj", "Cap", "1º Ten", "2º Ten", "Subten", "1º Sgt", "2º Sgt", "3º Sgt", "Cb", "Sd"]
+        },
+        "tipo": {
+          "type": "string",
+          "enum": ["LTS", "Dispensa Médica", "Licença Médica", "Outro"]
+        },
+        "diasAfastamento": {
+          "type": "integer"
+        },
+        "dataInicio": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 20
+        },
+        "dataFimPrevista": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 20
+        },
+        "cid": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "descricaoCid": {
+          "type": "string",
+          "maxLength": 250
+        },
+        "medicoOuJunta": {
+          "type": "string",
+          "maxLength": 150
+        },
+        "situacao": {
+          "type": "string",
+          "enum": ["Em Andamento", "Concluída", "Prevista"]
+        },
+        "observacoes": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "documentoOrigem": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "documentoUrl": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "storagePath": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "criadoEm": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "matricula",
+        "nome",
+        "postoGraduacao",
+        "tipo",
+        "diasAfastamento",
+        "dataInicio",
+        "dataFimPrevista",
+        "situacao",
+        "criadoEm",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "SupervisorOficial": {
+      "title": "SupervisorOficial",
+      "description": "Oficial concorrente à escala de Supervisor (exceto Comandante e Subcomandante).",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "matricula": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32
+        },
+        "postoGraduacao": {
+          "type": "string",
+          "enum": ["Cel", "Ten-Cel", "Maj", "Cap", "1º Ten", "2º Ten"]
+        },
+        "nomeGuerra": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "nomeCompleto": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "funcao": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "contato": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "ativoNaEscala": {
+          "type": "boolean"
+        },
+        "ultimaOperacaoNome": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "ultimaOperacaoData": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "criadoEm": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "matricula",
+        "postoGraduacao",
+        "nomeGuerra",
+        "nomeCompleto",
+        "funcao",
+        "contato",
+        "ativoNaEscala",
+        "criadoEm",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "OperacaoSupervisor": {
+      "title": "OperacaoSupervisor",
+      "description": "Operação policial registrada para um oficial supervisor.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "supervisorId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "nomeOperacao": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "data": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 20
+        },
+        "observacao": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "criadoEm": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "supervisorId", "nomeOperacao", "data", "criadoEm", "createdAt", "updatedAt"]
+    },
+    "ExtrasRegistro": {
+      "title": "ExtrasRegistro",
+      "description": "Histórico e escalas futuras de serviços extras de um militar.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "lastServiceIso": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "historyEntries": {
+          "type": "array"
+        },
+        "futureEntries": {
+          "type": "array"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "name", "historyEntries", "futureEntries", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Perfil privado do usuário autenticado."
+    },
+    "/efetivo/{militarId}": {
+      "schema": { "$ref": "#/entities/EfetivoMilitar" },
+      "description": "Registros do efetivo militar pertencentes ao usuário."
+    },
+    "/ferias/{feriasId}": {
+      "schema": { "$ref": "#/entities/PrevisaoFerias" },
+      "description": "Registros de previsão de férias pertencentes ao usuário."
+    },
+    "/dispensas/{dispensaId}": {
+      "schema": { "$ref": "#/entities/DispensaMedicaLTS" },
+      "description": "Registros médicos de dispensas e LTS pertencentes ao usuário."
+    },
+    "/supervisores/{supervisorId}": {
+      "schema": { "$ref": "#/entities/SupervisorOficial" },
+      "description": "Oficiais concorrentes à escala de supervisor pertencentes ao usuário."
+    },
+    "/supervisor_operacoes/{operacaoId}": {
+      "schema": { "$ref": "#/entities/OperacaoSupervisor" },
+      "description": "Operações registradas vinculadas a um oficial supervisor."
+    },
+    "/extras_registros/{registroId}": {
+      "schema": { "$ref": "#/entities/ExtrasRegistro" },
+      "description": "Cache persistente dos registros de serviços extras do usuário."
+    }
+  }
+}

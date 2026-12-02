@@ -1,0 +1,1167 @@
+import {
+  collection,
+  doc,
+  getDoc,
+  getDocs,
+  setDoc,
+  updateDoc,
+  deleteDoc,
+  deleteField,
+  onSnapshot,
+  query,
+  where,
+  writeBatch,
+  serverTimestamp,
+  Unsubscribe,
+} from 'firebase/firestore';
+import { db, handleFirestoreError, OperationType, User } from '../firebase';
+import {
+  DispensaMedicaLTS,
+  EfetivoMilitar,
+  EscalaTipo,
+  OperacaoSupervisor,
+  PostoGraduacao,
+  PrevisaoFerias,
+  SoldierService,
+  SupervisorOficial,
+} from '../types';
+
+const VALID_POSTOS: PostoGraduacao[] = [
+  'Cel',
+  'Ten-Cel',
+  'Maj',
+  'Cap',
+  '1º Ten',
+  '2º Ten',
+  'Subten',
+  '1º Sgt',
+  '2º Sgt',
+  '3º Sgt',
+  'Cb',
+  'Sd',
+];
+
+const VALID_OFICIAL_POSTOS: PostoGraduacao[] = [
+  'Cel',
+  'Ten-Cel',
+  'Maj',
+  'Cap',
+  '1º Ten',
+  '2º Ten',
+];
+
+const VALID_ESCALA_TIPOS: EscalaTipo[] = ['SOLO', 'FT', '24H', 'ADMIN', 'EXPEDIENTE'];
+
+export function sanitizeDocId(rawId: string, prefix = 'DOC'): string {
+  const cleaned = (rawId || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-zA-Z0-9_\-]/g, '-')
+    .replace(/-+/g, '-')
+    .replace(/^-|-$/g, '')
+    .slice(0, 120);
+  return cleaned.length > 0 ? cleaned : `${prefix}-${Date.now()}`;
+}
+
+export function makeOwnedDocId(ownerId: string, rawId: string, prefix = 'DOC'): string {
+  const uidPrefix = sanitizeDocId(ownerId, 'USR').slice(0, 12);
+  const base = sanitizeDocId(rawId, prefix);
+  if (base.startsWith(`${uidPrefix}-`)) {
+    return base.slice(0, 120);
+  }
+  return `${uidPrefix}-${base}`.slice(0, 120);
+}
+
+function clampStr(val: string | undefined | null, maxLen: number, fallback = ''): string {
+  const s = (val ?? fallback).toString().trim();
+  return s.slice(0, maxLen);
+}
+
+function clampInt(val: number | undefined | null, min: number, max: number, fallback: number): number {
+  const n = typeof val === 'number' && !Number.isNaN(val) ? Math.round(val) : fallback;
+  return Math.min(max, Math.max(min, n));
+}
+
+function normalizePosto(val: string | undefined): PostoGraduacao {
+  if (val && VALID_POSTOS.includes(val as PostoGraduacao)) {
+    return val as PostoGraduacao;
+  }
+  return 'Sd';
+}
+
+function normalizeOficialPosto(val: string | undefined): PostoGraduacao {
+  if (val && VALID_OFICIAL_POSTOS.includes(val as PostoGraduacao)) {
+    return val as PostoGraduacao;
+  }
+  return '1º Ten';
+}
+
+function normalizeEscalaTipo(val: string | undefined): EscalaTipo {
+  if (val && VALID_ESCALA_TIPOS.includes(val as EscalaTipo)) {
+    return val as EscalaTipo;
+  }
+  return 'SOLO';
+}
+
+async function commitInChunks(
+  operations: ((batch: ReturnType<typeof writeBatch>) => void)[]
+): Promise<void> {
+  const CHUNK_SIZE = 400;
+  for (let i = 0; i < operations.length; i += CHUNK_SIZE) {
+    const batch = writeBatch(db);
+    const slice = operations.slice(i, i + CHUNK_SIZE);
+    slice.forEach((op) => op(batch));
+    await batch.commit();
+  }
+}
+
+// ============================================================================
+// User Profile Initialization
+// ============================================================================
+export async function ensureUserProfile(user: User): Promise<{ isNewUser: boolean }> {
+  const path = `users/${user.uid}`;
+  const ref = doc(db, 'users', user.uid);
+  try {
+    const snap = await getDoc(ref);
+    const displayName = clampStr(user.displayName || user.email?.split('@')[0], 120, 'Usuário 4º BPM');
+    const email = clampStr(user.email, 200, 'sem-email@pmal.gov.br');
+
+    if (!snap.exists()) {
+      await setDoc(ref, {
+        uid: user.uid,
+        displayName,
+        email,
+        role: 'user',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      return { isNewUser: true };
+    }
+
+    const existing = snap.data();
+    if (existing.displayName !== displayName || existing.email !== email) {
+      await updateDoc(ref, {
+        displayName,
+        email,
+        updatedAt: serverTimestamp(),
+      });
+    }
+    return { isNewUser: false };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+// ============================================================================
+// Serialization Helpers (strictly matching firebase-blueprint.json)
+// ============================================================================
+function buildEfetivoPayload(
+  ownerId: string,
+  m: Omit<EfetivoMilitar, 'id'>,
+  isCreate: boolean
+): Record<string, unknown> {
+  const payload: Record<string, unknown> = {
+    matricula: clampStr(m.matricula, 32, 'S/N'),
+    postoGraduacao: normalizePosto(m.postoGraduacao),
+    nomeGuerra: clampStr(m.nomeGuerra, 80, 'MILITAR').toUpperCase(),
+    nomeCompleto: clampStr(m.nomeCompleto || m.nomeGuerra, 160, 'MILITAR').toUpperCase(),
+    situacao: clampStr(m.situacao, 80, 'Solo'),
+    funcao: clampStr(m.funcao, 120, ''),
+    contato: clampStr(m.contato, 40, ''),
+    dataAdmissao: clampStr(m.dataAdmissao, 20, ''),
+    escalaTipo: normalizeEscalaTipo(m.escalaTipo),
+    updatedAt: serverTimestamp(),
+  };
+
+  if (m.localEscala?.trim()) payload.localEscala = clampStr(m.localEscala, 80);
+  if (m.grupoEscala?.trim()) payload.grupoEscala = clampStr(m.grupoEscala, 40);
+  if (m.observacao?.trim()) payload.observacao = clampStr(m.observacao, 500);
+  if (m.dataRetorno?.trim()) payload.dataRetorno = clampStr(m.dataRetorno, 20);
+
+  if (isCreate) {
+    payload.ownerId = ownerId;
+    payload.createdAt = serverTimestamp();
+  }
+  return payload;
+}
+
+function buildFeriasPayload(
+  ownerId: string,
+  f: Omit<PrevisaoFerias, 'id'>,
+  isCreate: boolean
+): Record<string, unknown> {
+  const validSituacoes = ['Prevista', 'Em Gozo', 'Concluída', 'Interrompida'];
+  const validCategorias = ['Operacional', 'Administrativo', 'P2', 'Oficiais', 'À Disposição'];
+
+  const payload: Record<string, unknown> = {
+    matricula: clampStr(f.matricula, 32, 'S/N'),
+    nome: clampStr(f.nome, 160, 'MILITAR'),
+    posto: normalizePosto(f.posto),
+    ano: clampInt(f.ano, 2020, 2040, new Date().getFullYear()),
+    mesPrevisto: clampStr(f.mesPrevisto, 32, 'Janeiro'),
+    situacao: validSituacoes.includes(f.situacao) ? f.situacao : 'Prevista',
+    updatedAt: serverTimestamp(),
+  };
+
+  if (f.nomeGuerra?.trim()) payload.nomeGuerra = clampStr(f.nomeGuerra, 80);
+  if (typeof f.anoReferencia === 'number' && !Number.isNaN(f.anoReferencia)) {
+    payload.anoReferencia = clampInt(f.anoReferencia, 2015, 2040, new Date().getFullYear());
+  }
+  if (typeof f.periodoDias === 'number' && !Number.isNaN(f.periodoDias)) {
+    payload.periodoDias = clampInt(f.periodoDias, 1, 90, 30);
+  }
+  if (f.dataInicio?.trim()) payload.dataInicio = clampStr(f.dataInicio, 20);
+  if (f.dataFim?.trim()) payload.dataFim = clampStr(f.dataFim, 20);
+  if (f.observacao?.trim()) payload.observacao = clampStr(f.observacao, 500);
+  if (f.categoria && validCategorias.includes(f.categoria)) {
+    payload.categoria = f.categoria;
+  }
+
+  if (isCreate) {
+    payload.ownerId = ownerId;
+    payload.createdAt = serverTimestamp();
+  }
+  return payload;
+}
+
+function buildDispensaPayload(
+  ownerId: string,
+  d: Omit<DispensaMedicaLTS, 'id'>,
+  isCreate: boolean
+): Record<string, unknown> {
+  const validTipos = ['LTS', 'Dispensa Médica', 'Licença Médica', 'Outro'];
+  const validSituacoes = ['Em Andamento', 'Concluída', 'Prevista'];
+
+  const payload: Record<string, unknown> = {
+    matricula: clampStr(d.matricula, 32, 'S/N'),
+    nome: clampStr(d.nome, 160, 'MILITAR'),
+    postoGraduacao: normalizePosto(d.postoGraduacao),
+    tipo: validTipos.includes(d.tipo) ? d.tipo : 'Dispensa Médica',
+    diasAfastamento: clampInt(d.diasAfastamento, 1, 3650, 1),
+    dataInicio: clampStr(d.dataInicio, 20, new Date().toISOString().split('T')[0]),
+    dataFimPrevista: clampStr(d.dataFimPrevista, 20, new Date().toISOString().split('T')[0]),
+    situacao: validSituacoes.includes(d.situacao) ? d.situacao : 'Em Andamento',
+    updatedAt: serverTimestamp(),
+  };
+
+  if (d.nomeGuerra?.trim()) payload.nomeGuerra = clampStr(d.nomeGuerra, 80);
+  if (d.cid?.trim()) payload.cid = clampStr(d.cid, 20);
+  if (d.descricaoCid?.trim()) payload.descricaoCid = clampStr(d.descricaoCid, 250);
+  if (d.medicoOuJunta?.trim()) payload.medicoOuJunta = clampStr(d.medicoOuJunta, 150);
+  if (d.observacoes?.trim()) payload.observacoes = clampStr(d.observacoes, 500);
+  if (d.documentoOrigem?.trim()) payload.documentoOrigem = clampStr(d.documentoOrigem, 160);
+  if (d.documentoUrl?.trim()) payload.documentoUrl = clampStr(d.documentoUrl, 1000);
+  if (d.storagePath?.trim()) payload.storagePath = clampStr(d.storagePath, 300);
+
+  if (isCreate) {
+    payload.ownerId = ownerId;
+    payload.criadoEm = clampStr(d.criadoEm, 40, new Date().toISOString());
+    payload.createdAt = serverTimestamp();
+  }
+  return payload;
+}
+
+function buildSupervisorPayload(
+  ownerId: string,
+  s: Omit<SupervisorOficial, 'id' | 'historicoOperacoes'>,
+  isCreate: boolean
+): Record<string, unknown> {
+  const payload: Record<string, unknown> = {
+    matricula: clampStr(s.matricula, 32, 'S/N'),
+    postoGraduacao: normalizeOficialPosto(s.postoGraduacao),
+    nomeGuerra: clampStr(s.nomeGuerra, 80, 'OFICIAL').toUpperCase(),
+    nomeCompleto: clampStr(s.nomeCompleto || s.nomeGuerra, 160, 'OFICIAL').toUpperCase(),
+    funcao: clampStr(s.funcao, 120, 'Oficial Supervisor'),
+    contato: clampStr(s.contato, 40, ''),
+    ativoNaEscala: Boolean(s.ativoNaEscala),
+    updatedAt: serverTimestamp(),
+  };
+
+  if (s.ultimaOperacaoNome?.trim()) {
+    payload.ultimaOperacaoNome = clampStr(s.ultimaOperacaoNome, 120);
+  }
+  if (s.ultimaOperacaoData?.trim()) {
+    payload.ultimaOperacaoData = clampStr(s.ultimaOperacaoData, 20);
+  }
+
+  if (isCreate) {
+    payload.ownerId = ownerId;
+    payload.criadoEm = clampStr(s.criadoEm, 40, new Date().toISOString());
+    payload.createdAt = serverTimestamp();
+  }
+  return payload;
+}
+
+// ============================================================================
+// Real-time Listeners (onSnapshot)
+// ============================================================================
+export function subscribeEfetivo(
+  ownerId: string,
+  onData: (items: EfetivoMilitar[]) => void
+): Unsubscribe {
+  const path = 'efetivo';
+  const q = query(collection(db, path), where('ownerId', '==', ownerId));
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const items: EfetivoMilitar[] = snapshot.docs.map((d) => {
+        const raw = d.data();
+        return {
+          id: d.id,
+          matricula: raw.matricula || '',
+          postoGraduacao: normalizePosto(raw.postoGraduacao),
+          nomeGuerra: raw.nomeGuerra || '',
+          nomeCompleto: raw.nomeCompleto || '',
+          situacao: raw.situacao || 'Solo',
+          localEscala: raw.localEscala,
+          funcao: raw.funcao || '',
+          contato: raw.contato || '',
+          dataAdmissao: raw.dataAdmissao || '',
+          escalaTipo: normalizeEscalaTipo(raw.escalaTipo),
+          grupoEscala: raw.grupoEscala,
+          observacao: raw.observacao,
+          dataRetorno: raw.dataRetorno,
+        };
+      });
+      onData(items);
+    },
+    (error) => handleFirestoreError(error, OperationType.LIST, path)
+  );
+}
+
+export function subscribeFerias(
+  ownerId: string,
+  onData: (items: PrevisaoFerias[]) => void
+): Unsubscribe {
+  const path = 'ferias';
+  const q = query(collection(db, path), where('ownerId', '==', ownerId));
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const items: PrevisaoFerias[] = snapshot.docs.map((d) => {
+        const raw = d.data();
+        return {
+          id: d.id,
+          matricula: raw.matricula || '',
+          nome: raw.nome || '',
+          nomeGuerra: raw.nomeGuerra,
+          posto: normalizePosto(raw.posto),
+          ano: raw.ano || new Date().getFullYear(),
+          anoReferencia: raw.anoReferencia,
+          mesPrevisto: raw.mesPrevisto || 'Janeiro',
+          periodoDias: raw.periodoDias,
+          dataInicio: raw.dataInicio,
+          dataFim: raw.dataFim,
+          situacao: raw.situacao || 'Prevista',
+          observacao: raw.observacao,
+          categoria: raw.categoria,
+        };
+      });
+      onData(items);
+    },
+    (error) => handleFirestoreError(error, OperationType.LIST, path)
+  );
+}
+
+export function subscribeDispensas(
+  ownerId: string,
+  onData: (items: DispensaMedicaLTS[]) => void
+): Unsubscribe {
+  const path = 'dispensas';
+  const q = query(collection(db, path), where('ownerId', '==', ownerId));
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const items: DispensaMedicaLTS[] = snapshot.docs.map((d) => {
+        const raw = d.data();
+        return {
+          id: d.id,
+          matricula: raw.matricula || '',
+          nome: raw.nome || '',
+          nomeGuerra: raw.nomeGuerra,
+          postoGraduacao: normalizePosto(raw.postoGraduacao),
+          tipo: raw.tipo || 'Dispensa Médica',
+          diasAfastamento: raw.diasAfastamento || 1,
+          dataInicio: raw.dataInicio || '',
+          dataFimPrevista: raw.dataFimPrevista || '',
+          cid: raw.cid,
+          descricaoCid: raw.descricaoCid,
+          medicoOuJunta: raw.medicoOuJunta,
+          situacao: raw.situacao || 'Em Andamento',
+          observacoes: raw.observacoes,
+          documentoOrigem: raw.documentoOrigem,
+          documentoUrl: raw.documentoUrl,
+          storagePath: raw.storagePath,
+          criadoEm: raw.criadoEm || new Date().toISOString(),
+        };
+      });
+      items.sort((a, b) => (b.criadoEm || '').localeCompare(a.criadoEm || ''));
+      onData(items);
+    },
+    (error) => handleFirestoreError(error, OperationType.LIST, path)
+  );
+}
+
+export function subscribeSupervisoresEOperacoes(
+  ownerId: string,
+  onData: (
+    supervisoresRaw: Omit<SupervisorOficial, 'historicoOperacoes'>[],
+    operacoesRaw: (OperacaoSupervisor & { supervisorId: string })[]
+  ) => void
+): Unsubscribe {
+  let latestSups: Omit<SupervisorOficial, 'historicoOperacoes'>[] = [];
+  let latestOps: (OperacaoSupervisor & { supervisorId: string })[] = [];
+
+  const supQuery = query(collection(db, 'supervisores'), where('ownerId', '==', ownerId));
+  const opQuery = query(collection(db, 'supervisor_operacoes'), where('ownerId', '==', ownerId));
+
+  const unsubSup = onSnapshot(
+    supQuery,
+    (snap) => {
+      latestSups = snap.docs.map((d) => {
+        const raw = d.data();
+        return {
+          id: d.id,
+          matricula: raw.matricula || '',
+          postoGraduacao: normalizeOficialPosto(raw.postoGraduacao),
+          nomeGuerra: raw.nomeGuerra || '',
+          nomeCompleto: raw.nomeCompleto || '',
+          funcao: raw.funcao || '',
+          contato: raw.contato || '',
+          ativoNaEscala: raw.ativoNaEscala !== false,
+          ultimaOperacaoNome: raw.ultimaOperacaoNome,
+          ultimaOperacaoData: raw.ultimaOperacaoData,
+          criadoEm: raw.criadoEm || new Date().toISOString(),
+        };
+      });
+      onData(latestSups, latestOps);
+    },
+    (error) => handleFirestoreError(error, OperationType.LIST, 'supervisores')
+  );
+
+  const unsubOp = onSnapshot(
+    opQuery,
+    (snap) => {
+      latestOps = snap.docs.map((d) => {
+        const raw = d.data();
+        return {
+          id: d.id,
+          supervisorId: raw.supervisorId || '',
+          nomeOperacao: raw.nomeOperacao || '',
+          data: raw.data || '',
+          observacao: raw.observacao,
+          criadoEm: raw.criadoEm || new Date().toISOString(),
+        };
+      });
+      onData(latestSups, latestOps);
+    },
+    (error) => handleFirestoreError(error, OperationType.LIST, 'supervisor_operacoes')
+  );
+
+  return () => {
+    unsubSup();
+    unsubOp();
+  };
+}
+
+export function mergeSupervisoresAndOperacoes(
+  sups: Omit<SupervisorOficial, 'historicoOperacoes'>[],
+  ops: (OperacaoSupervisor & { supervisorId: string })[]
+): SupervisorOficial[] {
+  const opsBySup = new Map<string, OperacaoSupervisor[]>();
+  ops.forEach((op) => {
+    const arr = opsBySup.get(op.supervisorId) || [];
+    arr.push({
+      id: op.id,
+      nomeOperacao: op.nomeOperacao,
+      data: op.data,
+      observacao: op.observacao,
+      criadoEm: op.criadoEm,
+    });
+    opsBySup.set(op.supervisorId, arr);
+  });
+
+  return sups.map((s) => {
+    const hist = (opsBySup.get(s.id) || []).sort((a, b) => b.data.localeCompare(a.data));
+    return {
+      ...s,
+      historicoOperacoes: hist,
+      ultimaOperacaoData: hist[0]?.data ?? s.ultimaOperacaoData,
+      ultimaOperacaoNome: hist[0]?.nomeOperacao ?? s.ultimaOperacaoNome,
+    };
+  });
+}
+
+// ============================================================================
+// Initial Migration from Local Cache to Firestore (Only when Cloud is Empty)
+// ============================================================================
+export async function seedCloudFromLocalIfEmpty(
+  ownerId: string,
+  localEfetivo: EfetivoMilitar[],
+  localFerias: PrevisaoFerias[],
+  localDispensas: DispensaMedicaLTS[],
+  localSupervisores: SupervisorOficial[]
+): Promise<void> {
+  try {
+    const [efSnap, ferSnap, dispSnap, supSnap] = await Promise.all([
+      getDocs(query(collection(db, 'efetivo'), where('ownerId', '==', ownerId))),
+      getDocs(query(collection(db, 'ferias'), where('ownerId', '==', ownerId))),
+      getDocs(query(collection(db, 'dispensas'), where('ownerId', '==', ownerId))),
+      getDocs(query(collection(db, 'supervisores'), where('ownerId', '==', ownerId))),
+    ]);
+
+    const ops: ((batch: ReturnType<typeof writeBatch>) => void)[] = [];
+
+    if (efSnap.empty && localEfetivo.length > 0) {
+      localEfetivo.forEach((m, idx) => {
+        const docId = makeOwnedDocId(ownerId, m.id || `PM-${idx + 1}`, 'PM');
+        ops.push((b) => b.set(doc(db, 'efetivo', docId), buildEfetivoPayload(ownerId, m, true)));
+      });
+    }
+
+    if (ferSnap.empty && localFerias.length > 0) {
+      localFerias.forEach((f, idx) => {
+        const docId = makeOwnedDocId(ownerId, f.id || `FERIAS-${idx + 1}`, 'FERIAS');
+        ops.push((b) => b.set(doc(db, 'ferias', docId), buildFeriasPayload(ownerId, f, true)));
+      });
+    }
+
+    if (dispSnap.empty && localDispensas.length > 0) {
+      localDispensas.forEach((d, idx) => {
+        const docId = makeOwnedDocId(ownerId, d.id || `DISP-${idx + 1}`, 'DISP');
+        ops.push((b) => b.set(doc(db, 'dispensas', docId), buildDispensaPayload(ownerId, d, true)));
+      });
+    }
+
+    if (supSnap.empty && localSupervisores.length > 0) {
+      localSupervisores.forEach((s, idx) => {
+        const supId = makeOwnedDocId(ownerId, s.id || `SUP-${idx + 1}`, 'SUP');
+        ops.push((b) => b.set(doc(db, 'supervisores', supId), buildSupervisorPayload(ownerId, s, true)));
+        (s.historicoOperacoes || []).forEach((op, opIdx) => {
+          const opId = makeOwnedDocId(ownerId, op.id || `OP-${idx}-${opIdx}`, 'OP');
+          ops.push((b) =>
+            b.set(doc(db, 'supervisor_operacoes', opId), {
+              ownerId,
+              supervisorId: supId,
+              nomeOperacao: clampStr(op.nomeOperacao, 120, 'Operação'),
+              data: clampStr(op.data, 20, new Date().toISOString().split('T')[0]),
+              ...(op.observacao?.trim() ? { observacao: clampStr(op.observacao, 300) } : {}),
+              criadoEm: clampStr(op.criadoEm, 40, new Date().toISOString()),
+              createdAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+            })
+          );
+        });
+      });
+    }
+
+    if (ops.length > 0) {
+      await commitInChunks(ops);
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, 'seedCloudFromLocalIfEmpty');
+  }
+}
+
+// ============================================================================
+// CRUD: Efetivo
+// ============================================================================
+export async function fsAddMilitar(
+  ownerId: string,
+  militar: Omit<EfetivoMilitar, 'id'>,
+  suggestedId?: string
+): Promise<string> {
+  const docId = makeOwnedDocId(
+    ownerId,
+    suggestedId || `PM-${militar.matricula || Date.now()}-${Math.floor(Math.random() * 1000)}`,
+    'PM'
+  );
+  const path = `efetivo/${docId}`;
+  try {
+    await setDoc(doc(db, 'efetivo', docId), buildEfetivoPayload(ownerId, militar, true));
+    return docId;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function fsUpdateMilitar(
+  id: string,
+  updates: Partial<EfetivoMilitar>
+): Promise<void> {
+  const path = `efetivo/${id}`;
+  try {
+    const payload: Record<string, unknown> = { updatedAt: serverTimestamp() };
+    if (updates.matricula !== undefined) payload.matricula = clampStr(updates.matricula, 32, 'S/N');
+    if (updates.postoGraduacao !== undefined) payload.postoGraduacao = normalizePosto(updates.postoGraduacao);
+    if (updates.nomeGuerra !== undefined) payload.nomeGuerra = clampStr(updates.nomeGuerra, 80, 'MILITAR').toUpperCase();
+    if (updates.nomeCompleto !== undefined) payload.nomeCompleto = clampStr(updates.nomeCompleto, 160, 'MILITAR').toUpperCase();
+    if (updates.situacao !== undefined) payload.situacao = clampStr(updates.situacao, 80, 'Solo');
+    if (updates.localEscala !== undefined) {
+      payload.localEscala = updates.localEscala.trim() ? clampStr(updates.localEscala, 80) : deleteField();
+    }
+    if (updates.funcao !== undefined) payload.funcao = clampStr(updates.funcao, 120, '');
+    if (updates.contato !== undefined) payload.contato = clampStr(updates.contato, 40, '');
+    if (updates.dataAdmissao !== undefined) payload.dataAdmissao = clampStr(updates.dataAdmissao, 20, '');
+    if (updates.escalaTipo !== undefined) payload.escalaTipo = normalizeEscalaTipo(updates.escalaTipo);
+    if (updates.grupoEscala !== undefined) {
+      payload.grupoEscala = updates.grupoEscala.trim() ? clampStr(updates.grupoEscala, 40) : deleteField();
+    }
+    if (updates.observacao !== undefined) {
+      payload.observacao = updates.observacao.trim() ? clampStr(updates.observacao, 500) : deleteField();
+    }
+    if (updates.dataRetorno !== undefined) {
+      payload.dataRetorno = updates.dataRetorno.trim() ? clampStr(updates.dataRetorno, 20) : deleteField();
+    }
+
+    await updateDoc(doc(db, 'efetivo', id), payload);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function fsDeleteMilitar(id: string): Promise<void> {
+  const path = `efetivo/${id}`;
+  try {
+    await deleteDoc(doc(db, 'efetivo', id));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function fsReplaceEfetivo(
+  ownerId: string,
+  currentIds: string[],
+  newList: EfetivoMilitar[]
+): Promise<void> {
+  try {
+    const ops: ((batch: ReturnType<typeof writeBatch>) => void)[] = [];
+    const newIdSet = new Set<string>();
+
+    newList.forEach((m, idx) => {
+      const docId = makeOwnedDocId(ownerId, m.id || `PM-${idx + 1}-${Date.now()}`, 'PM');
+      newIdSet.add(docId);
+      ops.push((b) => b.set(doc(db, 'efetivo', docId), buildEfetivoPayload(ownerId, m, true)));
+    });
+
+    currentIds.forEach((oldId) => {
+      if (!newIdSet.has(oldId)) {
+        ops.push((b) => b.delete(doc(db, 'efetivo', oldId)));
+      }
+    });
+
+    await commitInChunks(ops);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, 'efetivo');
+  }
+}
+
+export async function fsUpsertEfetivoBatch(
+  ownerId: string,
+  list: EfetivoMilitar[]
+): Promise<void> {
+  try {
+    const existingSnap = await getDocs(
+      query(collection(db, 'efetivo'), where('ownerId', '==', ownerId))
+    );
+    const existingIds = new Set(existingSnap.docs.map((d) => d.id));
+
+    const ops: ((batch: ReturnType<typeof writeBatch>) => void)[] = list.map((m, idx) => {
+      const docId = makeOwnedDocId(ownerId, m.id || `PM-${idx + 1}-${Date.now()}`, 'PM');
+      if (existingIds.has(docId)) {
+        return (b) => b.update(doc(db, 'efetivo', docId), buildEfetivoPayload(ownerId, m, false));
+      }
+      return (b) => b.set(doc(db, 'efetivo', docId), buildEfetivoPayload(ownerId, m, true));
+    });
+
+    await commitInChunks(ops);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, 'efetivo');
+  }
+}
+
+// ============================================================================
+// CRUD: Férias
+// ============================================================================
+export async function fsAddFerias(
+  ownerId: string,
+  record: Omit<PrevisaoFerias, 'id'>
+): Promise<string> {
+  const docId = makeOwnedDocId(
+    ownerId,
+    `FERIAS-${record.matricula || Date.now()}-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+    'FERIAS'
+  );
+  const path = `ferias/${docId}`;
+  try {
+    await setDoc(doc(db, 'ferias', docId), buildFeriasPayload(ownerId, record, true));
+    return docId;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function fsUpdateFerias(
+  id: string,
+  updates: Partial<PrevisaoFerias>
+): Promise<void> {
+  const path = `ferias/${id}`;
+  try {
+    const payload: Record<string, unknown> = { updatedAt: serverTimestamp() };
+    if (updates.matricula !== undefined) payload.matricula = clampStr(updates.matricula, 32, 'S/N');
+    if (updates.nome !== undefined) payload.nome = clampStr(updates.nome, 160, 'MILITAR');
+    if (updates.nomeGuerra !== undefined) {
+      payload.nomeGuerra = updates.nomeGuerra.trim() ? clampStr(updates.nomeGuerra, 80) : deleteField();
+    }
+    if (updates.posto !== undefined) payload.posto = normalizePosto(updates.posto);
+    if (updates.ano !== undefined) payload.ano = clampInt(updates.ano, 2020, 2040, new Date().getFullYear());
+    if (updates.anoReferencia !== undefined) {
+      payload.anoReferencia = clampInt(updates.anoReferencia, 2015, 2040, new Date().getFullYear());
+    }
+    if (updates.mesPrevisto !== undefined) payload.mesPrevisto = clampStr(updates.mesPrevisto, 32, 'Janeiro');
+    if (updates.periodoDias !== undefined) payload.periodoDias = clampInt(updates.periodoDias, 1, 90, 30);
+    if (updates.dataInicio !== undefined) {
+      payload.dataInicio = updates.dataInicio.trim() ? clampStr(updates.dataInicio, 20) : deleteField();
+    }
+    if (updates.dataFim !== undefined) {
+      payload.dataFim = updates.dataFim.trim() ? clampStr(updates.dataFim, 20) : deleteField();
+    }
+    if (updates.situacao !== undefined) payload.situacao = updates.situacao;
+    if (updates.observacao !== undefined) {
+      payload.observacao = updates.observacao.trim() ? clampStr(updates.observacao, 500) : deleteField();
+    }
+    if (updates.categoria !== undefined) payload.categoria = updates.categoria;
+
+    await updateDoc(doc(db, 'ferias', id), payload);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function fsDeleteFerias(id: string): Promise<void> {
+  const path = `ferias/${id}`;
+  try {
+    await deleteDoc(doc(db, 'ferias', id));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function fsReplaceFerias(
+  ownerId: string,
+  currentIds: string[],
+  newList: PrevisaoFerias[]
+): Promise<void> {
+  try {
+    const ops: ((batch: ReturnType<typeof writeBatch>) => void)[] = [];
+    const newIdSet = new Set<string>();
+
+    newList.forEach((f, idx) => {
+      const docId = makeOwnedDocId(ownerId, f.id || `FERIAS-${idx + 1}-${Date.now()}`, 'FERIAS');
+      newIdSet.add(docId);
+      ops.push((b) => b.set(doc(db, 'ferias', docId), buildFeriasPayload(ownerId, f, true)));
+    });
+
+    currentIds.forEach((oldId) => {
+      if (!newIdSet.has(oldId)) {
+        ops.push((b) => b.delete(doc(db, 'ferias', oldId)));
+      }
+    });
+
+    await commitInChunks(ops);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, 'ferias');
+  }
+}
+
+// ============================================================================
+// CRUD: Dispensas Médicas & LTS
+// ============================================================================
+export async function fsAddDispensa(
+  ownerId: string,
+  record: Omit<DispensaMedicaLTS, 'id' | 'criadoEm'>
+): Promise<string> {
+  const docId = makeOwnedDocId(
+    ownerId,
+    `DISP-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+    'DISP'
+  );
+  const path = `dispensas/${docId}`;
+  try {
+    await setDoc(
+      doc(db, 'dispensas', docId),
+      buildDispensaPayload(ownerId, { ...record, criadoEm: new Date().toISOString() }, true)
+    );
+    return docId;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function fsUpdateDispensa(
+  id: string,
+  updates: Partial<DispensaMedicaLTS>
+): Promise<void> {
+  const path = `dispensas/${id}`;
+  try {
+    const payload: Record<string, unknown> = { updatedAt: serverTimestamp() };
+    if (updates.matricula !== undefined) payload.matricula = clampStr(updates.matricula, 32, 'S/N');
+    if (updates.nome !== undefined) payload.nome = clampStr(updates.nome, 160, 'MILITAR');
+    if (updates.nomeGuerra !== undefined) {
+      payload.nomeGuerra = updates.nomeGuerra.trim() ? clampStr(updates.nomeGuerra, 80) : deleteField();
+    }
+    if (updates.postoGraduacao !== undefined) payload.postoGraduacao = normalizePosto(updates.postoGraduacao);
+    if (updates.tipo !== undefined) payload.tipo = updates.tipo;
+    if (updates.diasAfastamento !== undefined) {
+      payload.diasAfastamento = clampInt(updates.diasAfastamento, 1, 3650, 1);
+    }
+    if (updates.dataInicio !== undefined) payload.dataInicio = clampStr(updates.dataInicio, 20);
+    if (updates.dataFimPrevista !== undefined) payload.dataFimPrevista = clampStr(updates.dataFimPrevista, 20);
+    if (updates.cid !== undefined) payload.cid = updates.cid.trim() ? clampStr(updates.cid, 20) : deleteField();
+    if (updates.descricaoCid !== undefined) {
+      payload.descricaoCid = updates.descricaoCid.trim() ? clampStr(updates.descricaoCid, 250) : deleteField();
+    }
+    if (updates.medicoOuJunta !== undefined) {
+      payload.medicoOuJunta = updates.medicoOuJunta.trim() ? clampStr(updates.medicoOuJunta, 150) : deleteField();
+    }
+    if (updates.situacao !== undefined) payload.situacao = updates.situacao;
+    if (updates.observacoes !== undefined) {
+      payload.observacoes = updates.observacoes.trim() ? clampStr(updates.observacoes, 500) : deleteField();
+    }
+    if (updates.documentoOrigem !== undefined) {
+      payload.documentoOrigem = updates.documentoOrigem.trim()
+        ? clampStr(updates.documentoOrigem, 160)
+        : deleteField();
+    }
+    if (updates.documentoUrl !== undefined) {
+      payload.documentoUrl = updates.documentoUrl.trim()
+        ? clampStr(updates.documentoUrl, 1000)
+        : deleteField();
+    }
+    if (updates.storagePath !== undefined) {
+      payload.storagePath = updates.storagePath.trim()
+        ? clampStr(updates.storagePath, 300)
+        : deleteField();
+    }
+
+    await updateDoc(doc(db, 'dispensas', id), payload);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function fsDeleteDispensa(id: string): Promise<void> {
+  const path = `dispensas/${id}`;
+  try {
+    await deleteDoc(doc(db, 'dispensas', id));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+// ============================================================================
+// CRUD: Supervisores & Operações
+// ============================================================================
+export async function fsAddSupervisor(
+  ownerId: string,
+  oficial: Omit<SupervisorOficial, 'id' | 'historicoOperacoes' | 'criadoEm'>
+): Promise<string> {
+  const supId = makeOwnedDocId(
+    ownerId,
+    `SUP-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+    'SUP'
+  );
+  try {
+    const batch = writeBatch(db);
+    const nowIso = new Date().toISOString();
+    batch.set(
+      doc(db, 'supervisores', supId),
+      buildSupervisorPayload(ownerId, { ...oficial, criadoEm: nowIso }, true)
+    );
+
+    if (oficial.ultimaOperacaoData && oficial.ultimaOperacaoNome) {
+      const opId = makeOwnedDocId(ownerId, `OP-${Date.now()}-${Math.floor(Math.random() * 1000)}`, 'OP');
+      batch.set(doc(db, 'supervisor_operacoes', opId), {
+        ownerId,
+        supervisorId: supId,
+        nomeOperacao: clampStr(oficial.ultimaOperacaoNome, 120),
+        data: clampStr(oficial.ultimaOperacaoData, 20),
+        criadoEm: nowIso,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+
+    await batch.commit();
+    return supId;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `supervisores/${supId}`);
+  }
+}
+
+export async function fsUpdateSupervisor(
+  id: string,
+  updates: Partial<SupervisorOficial>
+): Promise<void> {
+  const path = `supervisores/${id}`;
+  try {
+    const payload: Record<string, unknown> = { updatedAt: serverTimestamp() };
+    if (updates.matricula !== undefined) payload.matricula = clampStr(updates.matricula, 32, 'S/N');
+    if (updates.postoGraduacao !== undefined) payload.postoGraduacao = normalizeOficialPosto(updates.postoGraduacao);
+    if (updates.nomeGuerra !== undefined) payload.nomeGuerra = clampStr(updates.nomeGuerra, 80, 'OFICIAL').toUpperCase();
+    if (updates.nomeCompleto !== undefined) payload.nomeCompleto = clampStr(updates.nomeCompleto, 160, 'OFICIAL').toUpperCase();
+    if (updates.funcao !== undefined) payload.funcao = clampStr(updates.funcao, 120, 'Supervisor');
+    if (updates.contato !== undefined) payload.contato = clampStr(updates.contato, 40, '');
+    if (updates.ativoNaEscala !== undefined) payload.ativoNaEscala = Boolean(updates.ativoNaEscala);
+
+    await updateDoc(doc(db, 'supervisores', id), payload);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function fsDeleteSupervisor(
+  id: string,
+  relatedOperacoesIds: string[]
+): Promise<void> {
+  try {
+    const ops: ((batch: ReturnType<typeof writeBatch>) => void)[] = [
+      (b) => b.delete(doc(db, 'supervisores', id)),
+      ...relatedOperacoesIds.map((opId) => (b: ReturnType<typeof writeBatch>) =>
+        b.delete(doc(db, 'supervisor_operacoes', opId))
+      ),
+    ];
+    await commitInChunks(ops);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `supervisores/${id}`);
+  }
+}
+
+export async function fsRegistrarOperacao(
+  ownerId: string,
+  supervisoresCurrent: SupervisorOficial[],
+  supervisorIds: string[],
+  nomeOperacao: string,
+  data: string,
+  observacao?: string
+): Promise<void> {
+  try {
+    const nowIso = new Date().toISOString();
+    const ops: ((batch: ReturnType<typeof writeBatch>) => void)[] = [];
+
+    supervisorIds.forEach((supId, idx) => {
+      const sup = supervisoresCurrent.find((s) => s.id === supId);
+      if (!sup) return;
+
+      const opId = makeOwnedDocId(ownerId, `OP-${Date.now()}-${idx}-${Math.floor(Math.random() * 1000)}`, 'OP');
+      ops.push((b) =>
+        b.set(doc(db, 'supervisor_operacoes', opId), {
+          ownerId,
+          supervisorId: supId,
+          nomeOperacao: clampStr(nomeOperacao, 120, 'Operação'),
+          data: clampStr(data, 20),
+          ...(observacao?.trim() ? { observacao: clampStr(observacao, 300) } : {}),
+          criadoEm: nowIso,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        })
+      );
+
+      // Update supervisor summary if this operation is equal/newer than current ultimaOperacaoData
+      if (!sup.ultimaOperacaoData || data >= sup.ultimaOperacaoData) {
+        ops.push((b) =>
+          b.update(doc(db, 'supervisores', supId), {
+            ultimaOperacaoNome: clampStr(nomeOperacao, 120),
+            ultimaOperacaoData: clampStr(data, 20),
+            updatedAt: serverTimestamp(),
+          })
+        );
+      }
+    });
+
+    if (ops.length > 0) {
+      await commitInChunks(ops);
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, 'supervisor_operacoes');
+  }
+}
+
+export async function fsRemoverOperacao(
+  supervisor: SupervisorOficial,
+  operacaoId: string
+): Promise<void> {
+  try {
+    const batch = writeBatch(db);
+    batch.delete(doc(db, 'supervisor_operacoes', operacaoId));
+
+    const remaining = (supervisor.historicoOperacoes || [])
+      .filter((op) => op.id !== operacaoId)
+      .sort((a, b) => b.data.localeCompare(a.data));
+
+    if (remaining.length > 0) {
+      batch.update(doc(db, 'supervisores', supervisor.id), {
+        ultimaOperacaoNome: clampStr(remaining[0].nomeOperacao, 120),
+        ultimaOperacaoData: clampStr(remaining[0].data, 20),
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      batch.update(doc(db, 'supervisores', supervisor.id), {
+        ultimaOperacaoNome: deleteField(),
+        ultimaOperacaoData: deleteField(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `supervisor_operacoes/${operacaoId}`);
+  }
+}
+
+export async function fsSyncSupervisores(
+  ownerId: string,
+  toAdd: SupervisorOficial[],
+  toRemoveIds: string[],
+  supervisoresCurrent: SupervisorOficial[]
+): Promise<void> {
+  try {
+    const ops: ((batch: ReturnType<typeof writeBatch>) => void)[] = [];
+
+    toAdd.forEach((s) => {
+      const supId = makeOwnedDocId(ownerId, s.id, 'SUP');
+      ops.push((b) => b.set(doc(db, 'supervisores', supId), buildSupervisorPayload(ownerId, s, true)));
+    });
+
+    toRemoveIds.forEach((supId) => {
+      ops.push((b) => b.delete(doc(db, 'supervisores', supId)));
+      const sup = supervisoresCurrent.find((s) => s.id === supId);
+      (sup?.historicoOperacoes || []).forEach((op) => {
+        ops.push((b) => b.delete(doc(db, 'supervisor_operacoes', op.id)));
+      });
+    });
+
+    if (ops.length > 0) {
+      await commitInChunks(ops);
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, 'supervisores');
+  }
+}
+
+// ============================================================================
+// Extras Registros (Persistência em Nuvem dos Serviços Extras)
+// ============================================================================
+function serializeSoldierService(ownerId: string, s: SoldierService, isCreate: boolean) {
+  const historyEntries = (s.history || [])
+    .slice(0, 120)
+    .map((h) => clampStr(`${h.day}/${h.month}/${h.year || new Date().getFullYear()}|${h.original}|${h.isFuture ? '1' : '0'}`, 120));
+
+  const futureEntries = (s.futureExtras || [])
+    .slice(0, 40)
+    .map((f) => clampStr(`${f.date.toISOString()}|${f.original}|${f.note || ''}`, 160));
+
+  const payload: Record<string, unknown> = {
+    name: clampStr(s.name, 160, 'MILITAR'),
+    historyEntries,
+    futureEntries,
+    updatedAt: serverTimestamp(),
+  };
+
+  if (s.lastService instanceof Date && !Number.isNaN(s.lastService.getTime())) {
+    payload.lastServiceIso = s.lastService.toISOString().slice(0, 32);
+  }
+
+  if (isCreate) {
+    payload.ownerId = ownerId;
+    payload.createdAt = serverTimestamp();
+  }
+  return payload;
+}
+
+export function subscribeExtrasRegistros(
+  ownerId: string,
+  onData: (items: SoldierService[]) => void
+): Unsubscribe {
+  const path = 'extras_registros';
+  const q = query(collection(db, path), where('ownerId', '==', ownerId));
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const parsed: SoldierService[] = snapshot.docs.map((d) => {
+        const raw = d.data();
+        const historyEntries: string[] = Array.isArray(raw.historyEntries) ? raw.historyEntries : [];
+        const futureEntries: string[] = Array.isArray(raw.futureEntries) ? raw.futureEntries : [];
+
+        const history = historyEntries
+          .map((entry) => {
+            const [dmy, original, isFutureFlag] = entry.split('|');
+            const [day, month, year] = (dmy || '').split('/').map(Number);
+            if (!day || !month) return null;
+            return {
+              day,
+              month,
+              year: year || new Date().getFullYear(),
+              original: original || dmy,
+              isFuture: isFutureFlag === '1',
+            };
+          })
+          .filter((x): x is NonNullable<typeof x> => x !== null);
+
+        const futureExtras = futureEntries
+          .map((entry) => {
+            const [iso, original, note] = entry.split('|');
+            const dt = new Date(iso);
+            if (Number.isNaN(dt.getTime())) return null;
+            return {
+              date: dt,
+              original: original || dt.toLocaleDateString('pt-BR'),
+              note: note || undefined,
+            };
+          })
+          .filter((x): x is NonNullable<typeof x> => x !== null);
+
+        const allServices = history
+          .map((h) => new Date(h.year || new Date().getFullYear(), h.month - 1, h.day))
+          .filter((dt) => !Number.isNaN(dt.getTime()));
+
+        const lastService = raw.lastServiceIso ? new Date(raw.lastServiceIso) : null;
+
+        return {
+          name: raw.name || '',
+          lastService: lastService && !Number.isNaN(lastService.getTime()) ? lastService : null,
+          history,
+          allServices,
+          futureExtras,
+        };
+      });
+      onData(parsed);
+    },
+    (error) => handleFirestoreError(error, OperationType.LIST, path)
+  );
+}
+
+export async function fsSyncExtrasRegistros(
+  ownerId: string,
+  soldiers: SoldierService[]
+): Promise<void> {
+  if (!soldiers || soldiers.length === 0) return;
+  try {
+    const existingSnap = await getDocs(
+      query(collection(db, 'extras_registros'), where('ownerId', '==', ownerId))
+    );
+    const existingIds = new Set(existingSnap.docs.map((d) => d.id));
+
+    const ops: ((batch: ReturnType<typeof writeBatch>) => void)[] = soldiers.map((s) => {
+      const docId = sanitizeDocId(`${ownerId.slice(0, 12)}-${s.name}`, 'EXT');
+      if (existingIds.has(docId)) {
+        return (b) => b.update(doc(db, 'extras_registros', docId), serializeSoldierService(ownerId, s, false));
+      }
+      return (b) => b.set(doc(db, 'extras_registros', docId), serializeSoldierService(ownerId, s, true));
+    });
+
+    await commitInChunks(ops);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, 'extras_registros');
+  }
+}

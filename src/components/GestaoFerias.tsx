@@ -690,80 +690,87 @@ export const GestaoFerias: React.FC<GestaoFeriasProps> = ({
   return (
     <div className="space-y-6">
       
-      {/* Top Banner with Action Buttons */}
-      <div className="bg-emerald-950 text-white rounded-3xl p-6 sm:p-8 shadow-sm relative overflow-hidden">
-        <div className="relative z-10 flex flex-col md:flex-row md:items-center justify-between gap-6">
-          <div>
-            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-emerald-900/80 text-emerald-300 text-xs font-mono font-bold mb-3 border border-emerald-800">
-              <Calendar size={14} />
-              Quadro Geral de Férias Regulamentares
-            </div>
-            <h1 className="text-2xl sm:text-3xl font-black tracking-tight">
-              Previsão de Férias por Mês
-            </h1>
-            <p className="text-xs sm:text-sm text-emerald-200/80 max-w-2xl mt-1 leading-relaxed">
-              Mapeamento do efetivo previsto para fruição de férias ao longo do ano. Classifique os militares em Administrativo, P2, Oficiais ou À Disposição para excluí-los automaticamente do desfalque das viaturas e obter o Impacto Operacional exato.
-            </p>
+      {/* Top Header with Action Buttons */}
+      <div className="bg-white rounded-2xl border border-slate-200/80 shadow-xs p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+        <div className="flex items-start sm:items-center gap-3.5">
+          <div className="w-10 h-10 rounded-xl bg-[#0F2447] text-white flex items-center justify-center shrink-0">
+            <Calendar size={19} />
           </div>
-
-          <div className="flex flex-wrap items-center gap-3">
-            <button
-              onClick={() => setIsImportModalOpen(true)}
-              className="px-4 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-emerald-950 font-bold text-xs flex items-center gap-2 shadow-sm transition-all cursor-pointer"
-            >
-              <Upload size={16} />
-              <span>Importar PDF ou Excel de Férias</span>
-            </button>
-
-            <button
-              onClick={handleOpenAdd}
-              className="px-4 py-2.5 rounded-xl bg-white/10 hover:bg-white/20 text-white font-bold text-xs flex items-center gap-2 border border-white/20 transition-all cursor-pointer"
-            >
-              <Plus size={16} />
-              <span>Agendar Férias</span>
-            </button>
-
-            <button
-              onClick={handleExportExcel}
-              className="px-3 py-2.5 rounded-xl bg-emerald-900/80 hover:bg-emerald-900 text-emerald-200 hover:text-white font-bold text-xs flex items-center gap-1.5 border border-emerald-800 transition-all cursor-pointer"
-              title="Exportar dados para Excel (.xlsx)"
-            >
-              <FileSpreadsheet size={16} />
-              <span>Excel</span>
-            </button>
-
-            <button
-              onClick={handleExportPdf}
-              className="px-3 py-2.5 rounded-xl bg-emerald-900/80 hover:bg-emerald-900 text-emerald-200 hover:text-white font-bold text-xs flex items-center gap-1.5 border border-emerald-800 transition-all cursor-pointer"
-              title="Exportar relatório para PDF (.pdf)"
-            >
-              <FileText size={16} />
-              <span>PDF</span>
-            </button>
+          <div>
+            <h2 className="text-lg font-bold text-slate-900">
+              Previsão de Férias por Mês
+            </h2>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Mapeamento anual de férias regulamentares com cálculo automático de impacto operacional nas viaturas.
+            </p>
           </div>
         </div>
 
-        {/* Quick KPI stats bar */}
-        <div className="mt-6 pt-6 border-t border-emerald-800/60 grid grid-cols-2 sm:grid-cols-4 gap-4">
-          <div>
-            <span className="text-[10px] text-emerald-300/80 uppercase font-mono tracking-wider block">Total Geral Agendado</span>
-            <span className="text-xl sm:text-2xl font-bold font-mono text-white mt-0.5 block">{totalAno}</span>
-            <span className="text-[10px] text-emerald-300/60 font-mono">No ano {selectedYear}</span>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            onClick={() => setIsImportModalOpen(true)}
+            className="px-4 py-2 rounded-xl bg-[#0F2447] hover:bg-[#173363] text-white font-semibold text-xs flex items-center gap-1.5 shadow-2xs transition-colors cursor-pointer"
+          >
+            <Upload size={15} />
+            <span>Importar PDF ou Excel</span>
+          </button>
+
+          <button
+            onClick={handleOpenAdd}
+            className="px-4 py-2 rounded-xl bg-[#526782] hover:bg-[#43566E] text-white font-semibold text-xs flex items-center gap-1.5 shadow-2xs transition-colors cursor-pointer"
+          >
+            <Plus size={15} />
+            <span>Agendar Férias</span>
+          </button>
+
+          <button
+            onClick={handleExportExcel}
+            className="px-3 py-2 rounded-xl bg-white hover:bg-slate-50 text-slate-700 font-semibold text-xs flex items-center gap-1.5 border border-slate-200 transition-colors cursor-pointer"
+            title="Exportar dados para Excel (.xlsx)"
+          >
+            <FileSpreadsheet size={15} />
+            <span>Excel</span>
+          </button>
+
+          <button
+            onClick={handleExportPdf}
+            className="px-3 py-2 rounded-xl bg-white hover:bg-slate-50 text-slate-700 font-semibold text-xs flex items-center gap-1.5 border border-slate-200 transition-colors cursor-pointer"
+            title="Exportar relatório para PDF (.pdf)"
+          >
+            <FileText size={15} />
+            <span>PDF</span>
+          </button>
+        </div>
+      </div>
+
+      {/* Quick KPI stats bar */}
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3.5">
+        <div className="bg-white rounded-2xl border border-slate-200/80 shadow-xs p-4">
+          <span className="text-xs font-medium text-slate-500 block">Total Geral Agendado</span>
+          <div className="mt-1 flex items-baseline gap-2">
+            <span className="text-2xl font-extrabold text-slate-900 tabular-nums">{totalAno}</span>
+            <span className="text-[11px] text-slate-400">ano {selectedYear}</span>
           </div>
-          <div>
-            <span className="text-[10px] text-emerald-300/80 uppercase font-mono tracking-wider block">Em Gozo Atualmente</span>
-            <span className="text-xl sm:text-2xl font-bold font-mono text-emerald-400 mt-0.5 block">{emGozoCount}</span>
-            <span className="text-[10px] text-emerald-300/60 font-mono">{currentMonthName} / {currentYear}</span>
+        </div>
+        <div className="bg-white rounded-2xl border border-slate-200/80 shadow-xs p-4">
+          <span className="text-xs font-medium text-slate-500 block">Em Gozo Atualmente</span>
+          <div className="mt-1 flex items-baseline gap-2">
+            <span className="text-2xl font-extrabold text-emerald-700 tabular-nums">{emGozoCount}</span>
+            <span className="text-[11px] text-slate-400">{currentMonthName}</span>
           </div>
-          <div>
-            <span className="text-[10px] text-emerald-300/80 uppercase font-mono tracking-wider block">Previstas para Fruir</span>
-            <span className="text-xl sm:text-2xl font-bold font-mono text-amber-300 mt-0.5 block">{previstasCount}</span>
-            <span className="text-[10px] text-emerald-300/60 font-mono">Meses restantes de {selectedYear}</span>
+        </div>
+        <div className="bg-white rounded-2xl border border-slate-200/80 shadow-xs p-4">
+          <span className="text-xs font-medium text-slate-500 block">Previstas para Fruir</span>
+          <div className="mt-1 flex items-baseline gap-2">
+            <span className="text-2xl font-extrabold text-amber-600 tabular-nums">{previstasCount}</span>
+            <span className="text-[11px] text-slate-400">meses restantes</span>
           </div>
-          <div>
-            <span className="text-[10px] text-emerald-300/80 uppercase font-mono tracking-wider block">Férias Concluídas</span>
-            <span className="text-xl sm:text-2xl font-bold font-mono text-blue-300 mt-0.5 block">{concluidasCount}</span>
-            <span className="text-[10px] text-emerald-300/60 font-mono">Períodos já finalizados</span>
+        </div>
+        <div className="bg-white rounded-2xl border border-slate-200/80 shadow-xs p-4">
+          <span className="text-xs font-medium text-slate-500 block">Férias Concluídas</span>
+          <div className="mt-1 flex items-baseline gap-2">
+            <span className="text-2xl font-extrabold text-blue-800 tabular-nums">{concluidasCount}</span>
+            <span className="text-[11px] text-slate-400">finalizadas</span>
           </div>
         </div>
       </div>
@@ -949,8 +956,8 @@ export const GestaoFerias: React.FC<GestaoFeriasProps> = ({
             onClick={() => setSelectedMonth('TODOS')}
             className={`p-2.5 rounded-xl text-center border transition-all cursor-pointer flex flex-col items-center justify-center ${
               selectedMonth === 'TODOS'
-                ? 'bg-emerald-950 text-white border-emerald-950 shadow-xs'
-                : 'bg-slate-50 border-line/70 text-ink/80 hover:bg-slate-100'
+                ? 'bg-[#0F2447] text-white border-[#0F2447] shadow-xs'
+                : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100'
             }`}
           >
             <span className="text-[10px] font-bold uppercase tracking-wider">Todos</span>
@@ -973,22 +980,22 @@ export const GestaoFerias: React.FC<GestaoFeriasProps> = ({
                 onClick={() => setSelectedMonth(m)}
                 className={`p-2 rounded-xl text-center border transition-all cursor-pointer flex flex-col items-center justify-center ${
                   isSelected
-                    ? 'bg-emerald-800 text-white border-emerald-800 shadow-xs ring-2 ring-emerald-600/30'
+                    ? 'bg-[#0F2447] text-white border-[#0F2447] shadow-xs ring-2 ring-[#0F2447]/20'
                     : count > 0
-                    ? 'bg-white border-emerald-200 text-ink hover:bg-emerald-50/50'
-                    : 'bg-slate-50 border-line/50 text-ink/40 hover:bg-slate-100'
+                    ? 'bg-white border-slate-200 text-slate-800 hover:bg-slate-50'
+                    : 'bg-slate-50 border-slate-200/60 text-slate-400 hover:bg-slate-100'
                 }`}
               >
                 <span className="text-[10px] font-bold uppercase tracking-tight truncate w-full">
                   {m.slice(0, 3)}
                 </span>
-                <span className={`text-sm font-black font-mono mt-0.5 ${count > 0 ? 'text-emerald-900' : 'text-ink/30'} ${isSelected ? 'text-white' : ''}`}>
+                <span className={`text-sm font-black font-mono mt-0.5 ${count > 0 ? 'text-[#0F2447]' : 'text-slate-300'} ${isSelected ? 'text-white' : ''}`}>
                   {count}
                 </span>
                 {count > 0 && (
                   <span 
                     className={`text-[9px] font-mono font-bold px-1.5 py-0.5 rounded mt-0.5 ${
-                      isSelected ? 'bg-amber-400 text-slate-950' : 'bg-amber-100 text-amber-900'
+                      isSelected ? 'bg-amber-400 text-slate-950' : 'bg-amber-50 text-amber-800 border border-amber-200'
                     }`}
                     title={`Total: ${count} | Impacto Operacional: ${opImpact} policiais nas ruas`}
                   >
@@ -1002,29 +1009,29 @@ export const GestaoFerias: React.FC<GestaoFeriasProps> = ({
 
         {/* Tópico: IMPACTO NO SERVIÇO OPERACIONAL */}
         <div className="pt-2">
-          <div className="bg-gradient-to-br from-slate-900 via-emerald-950 to-slate-950 text-white rounded-2xl p-4 sm:p-5 border border-emerald-800/40 shadow-sm">
+          <div className="bg-slate-50/80 text-slate-900 rounded-2xl p-4 sm:p-5 border border-slate-200/90 shadow-2xs">
             <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-5">
               
               {/* Descrição e Mês Selecionado */}
               <div className="space-y-1.5 max-w-xl">
                 <div className="flex items-center gap-2 flex-wrap">
-                  <span className="px-2.5 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 text-[11px] font-bold font-mono uppercase tracking-wider border border-emerald-500/30 flex items-center gap-1.5">
-                    <Calendar size={12} className="text-emerald-400" />
+                  <span className="px-2.5 py-0.5 rounded-lg bg-[#0F2447] text-white text-[11px] font-bold font-mono uppercase tracking-wider flex items-center gap-1.5">
+                    <Calendar size={12} />
                     {currentSelectedStats.isAll ? `Ano ${selectedYear} (Todos os Meses)` : `Mês de ${selectedMonth} de ${selectedYear}`}
                   </span>
                   {!currentSelectedStats.isAll && (
-                    <span className="text-[11px] text-amber-300 font-mono font-bold">
+                    <span className="text-[11px] text-amber-700 font-mono font-bold">
                       Mês selecionado ativo
                     </span>
                   )}
                 </div>
                 
-                <h4 className="text-base font-bold text-white flex items-center gap-2">
-                  <ShieldAlert size={20} className="text-amber-400 shrink-0" />
+                <h4 className="text-base font-bold text-[#0F2447] flex items-center gap-2">
+                  <ShieldAlert size={19} className="text-amber-600 shrink-0" />
                   <span className="tracking-wide">IMPACTO NO SERVIÇO OPERACIONAL</span>
                 </h4>
                 
-                <p className="text-xs text-white/70 leading-relaxed">
+                <p className="text-xs text-slate-600 leading-relaxed">
                   Cálculo do desfalque real das viaturas de rua. Os militares classificados como <strong>Administrativo, P2, Oficiais ou À Disposição</strong> são descontados do total do mês, resultando no efetivo operacional real.
                 </p>
               </div>
@@ -1032,51 +1039,51 @@ export const GestaoFerias: React.FC<GestaoFeriasProps> = ({
               {/* Painel de Cálculo Visual: Total do Mês − Descontados = Impacto Operacional */}
               <div className="flex items-stretch gap-2.5 flex-wrap sm:flex-nowrap shrink-0">
                 {/* 1. Total Previsto no Mês */}
-                <div className="bg-white/10 backdrop-blur-xs px-4 py-3 rounded-xl border border-white/15 min-w-[125px] flex flex-col justify-between">
-                  <span className="text-[10px] uppercase font-mono font-bold text-emerald-300/80 block">
+                <div className="bg-white px-4 py-3 rounded-xl border border-slate-200 min-w-[125px] flex flex-col justify-between shadow-2xs">
+                  <span className="text-[10px] uppercase font-mono font-bold text-slate-500 block">
                     {currentSelectedStats.isAll ? 'Total Agendado Ano' : `Total Previsto (${selectedMonth.slice(0, 3)})`}
                   </span>
-                  <div className="text-2xl font-black font-mono text-white mt-1">
+                  <div className="text-2xl font-black font-mono text-slate-900 mt-1 tabular-nums">
                     {currentSelectedStats.total}
                   </div>
-                  <span className="text-[10px] text-white/50 block mt-0.5 font-mono">
+                  <span className="text-[10px] text-slate-400 block mt-0.5 font-mono">
                     militares agendados
                   </span>
                 </div>
 
                 {/* Sinal de Subtração */}
-                <div className="flex items-center justify-center text-white/40 font-mono text-2xl font-bold px-1 select-none">
+                <div className="flex items-center justify-center text-slate-400 font-mono text-2xl font-bold px-1 select-none">
                   −
                 </div>
 
                 {/* 2. Militares Descontados (Admin, P2, Oficiais, À Disposição) */}
-                <div className="bg-white/10 backdrop-blur-xs px-4 py-3 rounded-xl border border-white/15 min-w-[145px] flex flex-col justify-between">
-                  <span className="text-[10px] uppercase font-mono font-bold text-red-300/80 block">
+                <div className="bg-white px-4 py-3 rounded-xl border border-slate-200 min-w-[145px] flex flex-col justify-between shadow-2xs">
+                  <span className="text-[10px] uppercase font-mono font-bold text-red-600 block">
                     Militares Descontados
                   </span>
-                  <div className="text-2xl font-black font-mono text-red-300 mt-1">
+                  <div className="text-2xl font-black font-mono text-red-600 mt-1 tabular-nums">
                     {currentSelectedStats.descontados}
                   </div>
-                  <span className="text-[10px] text-white/50 block mt-0.5 font-mono">
+                  <span className="text-[10px] text-slate-400 block mt-0.5 font-mono">
                     Admin / P2 / Oficiais / AD
                   </span>
                 </div>
 
                 {/* Sinal de Igual */}
-                <div className="flex items-center justify-center text-emerald-400 font-mono text-2xl font-bold px-1 select-none">
+                <div className="flex items-center justify-center text-[#0F2447] font-mono text-2xl font-bold px-1 select-none">
                   =
                 </div>
 
                 {/* 3. IMPACTO NO SERVIÇO OPERACIONAL (Destaque Principal) */}
-                <div className="bg-amber-500/20 backdrop-blur-xs px-5 py-3 rounded-xl border border-amber-400/40 min-w-[195px] ring-1 ring-amber-400/30 flex flex-col justify-between">
+                <div className="bg-[#0F2447] text-white px-5 py-3 rounded-xl border border-[#0F2447] min-w-[195px] flex flex-col justify-between shadow-xs">
                   <span className="text-[10px] uppercase font-mono font-bold text-amber-300 block">
                     Impacto Operacional Real
                   </span>
-                  <div className="text-3xl font-black font-mono text-amber-300 mt-1 flex items-baseline gap-1.5">
+                  <div className="text-3xl font-black font-mono text-white mt-1 flex items-baseline gap-1.5 tabular-nums">
                     {currentSelectedStats.impactoOperacional}
-                    <span className="text-xs font-normal text-amber-200/80">policiais</span>
+                    <span className="text-xs font-normal text-slate-300">policiais</span>
                   </div>
-                  <span className="text-[10px] text-amber-300/80 block mt-0.5 font-mono font-bold">
+                  <span className="text-[10px] text-amber-300 block mt-0.5 font-mono font-bold tabular-nums">
                     {currentSelectedStats.total} − {currentSelectedStats.descontados} = {currentSelectedStats.impactoOperacional} nas ruas
                   </span>
                 </div>
@@ -1085,8 +1092,8 @@ export const GestaoFerias: React.FC<GestaoFeriasProps> = ({
             </div>
 
             {/* Categorias Descontadas Detalhadas */}
-            <div className="mt-4 pt-3.5 border-t border-white/10 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs">
-              <span className="text-white/70 text-[11px] font-medium">
+            <div className="mt-4 pt-3.5 border-t border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs">
+              <span className="text-slate-600 text-[11px] font-medium">
                 Desdobramento dos militares fora do cálculo operacional ({currentSelectedStats.descontados} no total):
               </span>
 
@@ -1096,12 +1103,12 @@ export const GestaoFerias: React.FC<GestaoFeriasProps> = ({
                     key={cat}
                     className={`px-2.5 py-1 rounded-lg text-[11px] font-mono font-semibold flex items-center gap-1.5 border transition-all ${
                       qty > 0 
-                        ? 'bg-amber-400/20 text-amber-200 border-amber-400/40' 
-                        : 'bg-white/5 text-white/30 border-white/10'
+                        ? 'bg-amber-50 text-amber-900 border-amber-200' 
+                        : 'bg-white text-slate-400 border-slate-200'
                     }`}
                   >
                     <span>{cat}:</span>
-                    <strong className={qty > 0 ? 'text-amber-300 font-bold' : 'text-white/30'}>{qty}</strong>
+                    <strong className={qty > 0 ? 'text-amber-700 font-bold' : 'text-slate-400'}>{qty}</strong>
                   </span>
                 ))}
               </div>
@@ -1111,23 +1118,23 @@ export const GestaoFerias: React.FC<GestaoFeriasProps> = ({
       </div>
 
       {/* Filter, Search Bar and View Mode Switcher */}
-      <div className="bg-white p-4 rounded-2xl border border-line shadow-xs space-y-3">
+      <div className="bg-white p-4 rounded-2xl border border-slate-200/80 shadow-xs space-y-3">
         
         {/* Abas de Modo de Visualização da Relação Nominal */}
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-line">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-slate-200">
           <div className="flex items-center gap-1.5 p-1 bg-slate-100 rounded-xl flex-wrap">
             <button
               onClick={() => setTableRosterView('operacional')}
               className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
                 tableRosterView === 'operacional'
-                  ? 'bg-emerald-800 text-white shadow-xs ring-1 ring-emerald-900'
-                  : 'text-ink/70 hover:text-ink hover:bg-white/60'
+                  ? 'bg-[#0F2447] text-white shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900 hover:bg-white/60'
               }`}
             >
-              <ShieldAlert size={14} className={tableRosterView === 'operacional' ? 'text-amber-300' : 'text-emerald-700'} />
+              <ShieldAlert size={14} className={tableRosterView === 'operacional' ? 'text-amber-300' : 'text-[#0F2447]'} />
               <span>Impacto Operacional ({countOperacionaisFiltro})</span>
               <span className={`text-[10px] font-mono px-1.5 py-0.2 rounded ${
-                tableRosterView === 'operacional' ? 'bg-emerald-950 text-emerald-200' : 'bg-slate-200 text-slate-700'
+                tableRosterView === 'operacional' ? 'bg-white/15 text-white' : 'bg-slate-200 text-slate-700'
               }`}>
                 Viaturas / Rua
               </span>
@@ -1137,8 +1144,8 @@ export const GestaoFerias: React.FC<GestaoFeriasProps> = ({
               onClick={() => setTableRosterView('todos')}
               className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
                 tableRosterView === 'todos'
-                  ? 'bg-emerald-800 text-white shadow-xs ring-1 ring-emerald-900'
-                  : 'text-ink/70 hover:text-ink hover:bg-white/60'
+                  ? 'bg-[#0F2447] text-white shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900 hover:bg-white/60'
               }`}
             >
               <Users size={14} />
@@ -1149,14 +1156,14 @@ export const GestaoFerias: React.FC<GestaoFeriasProps> = ({
               onClick={() => setTableRosterView('descontados')}
               className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
                 tableRosterView === 'descontados'
-                  ? 'bg-amber-800 text-white shadow-xs ring-1 ring-amber-900'
-                  : 'text-ink/70 hover:text-ink hover:bg-white/60'
+                  ? 'bg-amber-700 text-white shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900 hover:bg-white/60'
               }`}
             >
               <Layers size={14} className={tableRosterView === 'descontados' ? 'text-white' : 'text-amber-700'} />
               <span>Fora do Operacional ({countDescontadosFiltro})</span>
               <span className={`text-[10px] font-mono px-1.5 py-0.2 rounded ${
-                tableRosterView === 'descontados' ? 'bg-amber-950 text-amber-200' : 'bg-slate-200 text-slate-700'
+                tableRosterView === 'descontados' ? 'bg-amber-900 text-amber-100' : 'bg-slate-200 text-slate-700'
               }`}>
                 Admin / P2 / Oficiais / AD
               </span>

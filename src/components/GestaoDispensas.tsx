@@ -150,73 +150,68 @@ export const GestaoDispensas: React.FC<GestaoDispensasProps> = ({
 
   return (
     <div className="space-y-6">
-      {/* Top Banner */}
-      <div className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-blue-950 via-slate-900 to-blue-900 text-white p-6 md:p-8 shadow-xl border border-blue-800/40">
-        <div className="relative z-10 flex flex-col lg:flex-row lg:items-center justify-between gap-6">
-          <div className="space-y-2 max-w-2xl">
-            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-blue-500/20 text-blue-300 border border-blue-400/30 text-xs font-mono font-semibold tracking-wide">
-              <Stethoscope size={14} className="text-blue-400" />
-              SAÚDE OPERACIONAL & JUNTA MILITAR
-            </div>
-            <h1 className="text-2xl sm:text-3xl font-black tracking-tight text-white uppercase font-sans">
-              Dispensas Médicas & LTS
-            </h1>
-            <p className="text-blue-100/80 text-xs sm:text-sm leading-relaxed">
-              Leitura automática de atestados e laudos (PDF ou JPG/PNG), registro de militar afastado, quantidade de dias, data prevista de término e CID.
-            </p>
+      {/* Top Header & KPIs in Light Style */}
+      <div className="bg-white rounded-2xl border border-slate-200/80 shadow-xs p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+        <div className="flex items-start sm:items-center gap-3.5">
+          <div className="w-10 h-10 rounded-xl bg-[#0F2447] text-white flex items-center justify-center shrink-0">
+            <Stethoscope size={19} />
           </div>
-
-          <div className="flex flex-wrap items-center gap-3">
-            <button
-              onClick={() => setIsUploadModalOpen(true)}
-              className="flex items-center gap-2 px-4 py-2.5 bg-blue-600 hover:bg-blue-500 text-white font-bold rounded-xl text-xs transition-all shadow-lg cursor-pointer"
-            >
-              <Upload size={16} />
-              <span>Ler Atestado / Dispensa (PDF ou JPG)</span>
-            </button>
-
-            <button
-              onClick={() => {
-                setEditingItem(null);
-                setIsManualModalOpen(true);
-              }}
-              className="flex items-center gap-2 px-4 py-2.5 bg-white/10 hover:bg-white/20 border border-white/20 text-white font-bold rounded-xl text-xs transition-all shadow-md cursor-pointer"
-            >
-              <Plus size={16} />
-              <span>Cadastrar Manualmente</span>
-            </button>
+          <div>
+            <h2 className="text-lg font-bold text-slate-900">
+              Dispensas Médicas &amp; LTS
+            </h2>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Leitura automática de atestados e laudos (PDF ou JPG/PNG), dias de afastamento, retorno previsto e CID.
+            </p>
           </div>
         </div>
 
-        {/* Quick KPI stats */}
-        <div className="mt-8 pt-6 border-t border-blue-800/60 grid grid-cols-2 sm:grid-cols-4 gap-4">
-          <div>
-            <span className="text-[10px] uppercase font-mono tracking-wider text-blue-300/70">Afastados Atualmente</span>
-            <div className="text-xl sm:text-2xl font-black font-mono text-white mt-0.5 flex items-center gap-1.5">
-              <Activity size={18} className="text-red-400" />
-              {metrics.totalAtivos} <span className="text-xs font-normal opacity-60">militares</span>
-            </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            onClick={() => setIsUploadModalOpen(true)}
+            className="flex items-center gap-1.5 px-4 py-2 bg-[#0F2447] hover:bg-[#173363] text-white font-semibold rounded-xl text-xs transition-colors shadow-2xs cursor-pointer"
+          >
+            <Upload size={15} />
+            <span>Ler Atestado / Dispensa (PDF ou JPG)</span>
+          </button>
+
+          <button
+            onClick={() => {
+              setEditingItem(null);
+              setIsManualModalOpen(true);
+            }}
+            className="flex items-center gap-1.5 px-4 py-2 bg-[#526782] hover:bg-[#43566E] text-white font-semibold rounded-xl text-xs transition-colors shadow-2xs cursor-pointer"
+          >
+            <Plus size={15} />
+            <span>Cadastrar Manualmente</span>
+          </button>
+        </div>
+      </div>
+
+      {/* Quick KPI stats */}
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3.5">
+        <div className="bg-white rounded-2xl border border-slate-200/80 shadow-xs p-4">
+          <span className="text-xs font-medium text-slate-500 block">Afastados Atualmente</span>
+          <div className="text-2xl font-extrabold text-slate-900 tabular-nums mt-1 flex items-baseline gap-1.5">
+            {metrics.totalAtivos} <span className="text-[11px] font-normal text-slate-400">militares</span>
           </div>
-          <div>
-            <span className="text-[10px] uppercase font-mono tracking-wider text-blue-300/70">Em LTS (JMS)</span>
-            <div className="text-xl sm:text-2xl font-black font-mono text-red-300 mt-0.5 flex items-center gap-1.5">
-              <Shield size={18} className="text-red-400" />
-              {metrics.totalLTS} <span className="text-xs font-normal opacity-60">LTS</span>
-            </div>
+        </div>
+        <div className="bg-white rounded-2xl border border-slate-200/80 shadow-xs p-4">
+          <span className="text-xs font-medium text-slate-500 block">Em LTS (JMS)</span>
+          <div className="text-2xl font-extrabold text-red-700 tabular-nums mt-1 flex items-baseline gap-1.5">
+            {metrics.totalLTS} <span className="text-[11px] font-normal text-slate-400">LTS</span>
           </div>
-          <div>
-            <span className="text-[10px] uppercase font-mono tracking-wider text-blue-300/70">Em Dispensa Médica</span>
-            <div className="text-xl sm:text-2xl font-black font-mono text-cyan-300 mt-0.5 flex items-center gap-1.5">
-              <Stethoscope size={18} className="text-cyan-400" />
-              {metrics.totalDispensa} <span className="text-xs font-normal opacity-60">dispensas</span>
-            </div>
+        </div>
+        <div className="bg-white rounded-2xl border border-slate-200/80 shadow-xs p-4">
+          <span className="text-xs font-medium text-slate-500 block">Em Dispensa Médica</span>
+          <div className="text-2xl font-extrabold text-blue-800 tabular-nums mt-1 flex items-baseline gap-1.5">
+            {metrics.totalDispensa} <span className="text-[11px] font-normal text-slate-400">dispensas</span>
           </div>
-          <div>
-            <span className="text-[10px] uppercase font-mono tracking-wider text-blue-300/70">Retornos em 7 Dias</span>
-            <div className="text-xl sm:text-2xl font-black font-mono text-emerald-300 mt-0.5 flex items-center gap-1.5">
-              <CalendarCheck size={18} className="text-emerald-400" />
-              {metrics.proximosRetornos} <span className="text-xs font-normal opacity-60">próximos</span>
-            </div>
+        </div>
+        <div className="bg-white rounded-2xl border border-slate-200/80 shadow-xs p-4">
+          <span className="text-xs font-medium text-slate-500 block">Retornos em 7 Dias</span>
+          <div className="text-2xl font-extrabold text-emerald-700 tabular-nums mt-1 flex items-baseline gap-1.5">
+            {metrics.proximosRetornos} <span className="text-[11px] font-normal text-slate-400">próximos</span>
           </div>
         </div>
       </div>
@@ -413,14 +408,31 @@ export const GestaoDispensas: React.FC<GestaoDispensasProps> = ({
                             {item.medicoOuJunta || 'JMS / PMAL'}
                           </div>
                           {item.documentoOrigem && (
-                            <span className="inline-flex items-center gap-1 text-[10px] text-ink/50 font-mono mt-0.5 truncate max-w-[160px]" title={item.documentoOrigem}>
-                              {item.documentoOrigem.toLowerCase().endsWith('.pdf') ? (
-                                <FileText size={10} className="text-red-600 shrink-0" />
-                              ) : (
-                                <ImageIcon size={10} className="text-blue-600 shrink-0" />
-                              )}
-                              <span className="truncate">{item.documentoOrigem}</span>
-                            </span>
+                            item.documentoUrl ? (
+                              <a
+                                href={item.documentoUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-1 text-[10px] text-blue-700 hover:text-blue-900 underline font-mono mt-0.5 truncate max-w-[160px]"
+                                title={`Abrir documento salvo no Firebase Storage: ${item.documentoOrigem}`}
+                              >
+                                {item.documentoOrigem.toLowerCase().endsWith('.pdf') ? (
+                                  <FileText size={10} className="text-red-600 shrink-0" />
+                                ) : (
+                                  <ImageIcon size={10} className="text-blue-600 shrink-0" />
+                                )}
+                                <span className="truncate">{item.documentoOrigem}</span>
+                              </a>
+                            ) : (
+                              <span className="inline-flex items-center gap-1 text-[10px] text-ink/50 font-mono mt-0.5 truncate max-w-[160px]" title={item.documentoOrigem}>
+                                {item.documentoOrigem.toLowerCase().endsWith('.pdf') ? (
+                                  <FileText size={10} className="text-red-600 shrink-0" />
+                                ) : (
+                                  <ImageIcon size={10} className="text-blue-600 shrink-0" />
+                                )}
+                                <span className="truncate">{item.documentoOrigem}</span>
+                              </span>
+                            )
                           )}
                         </div>
                       </td>

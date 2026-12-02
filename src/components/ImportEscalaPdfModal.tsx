@@ -12,10 +12,12 @@ import {
   Users, 
   ClipboardCheck,
   Search,
-  FileDown
+  FileDown,
+  Cloud
 } from 'lucide-react';
 import { EfetivoMilitar, EscalaPdfResult } from '../types';
 import { extractTextFromPdf, parseEscalaText, applyEscalaToEfetivo, generateSampleEscalaPdf } from '../services/pdfEscalaParser';
+import { uploadFileToFirebaseStorage } from '../services/firebaseStorageService';
 
 interface ImportEscalaPdfModalProps {
   isOpen: boolean;
@@ -70,6 +72,7 @@ export const ImportEscalaPdfModal: React.FC<ImportEscalaPdfModalProps> = ({
   const [manualAssignments, setManualAssignments] = useState<{ [militarId: string]: string }>({});
   const [previewFilter, setPreviewFilter] = useState<'TODOS' | 'ESCALADOS' | 'NAO_ESCALADOS'>('TODOS');
   const [searchFilter, setSearchFilter] = useState('');
+  const [storageFeedback, setStorageFeedback] = useState<{ status: 'idle' | 'uploading' | 'done' | 'error'; message?: string }>({ status: 'idle' });
 
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -95,6 +98,7 @@ export const ImportEscalaPdfModal: React.FC<ImportEscalaPdfModalProps> = ({
     setParsedResult(null);
     setManualAssignments({});
     setErrorMsg(null);
+    setStorageFeedback({ status: 'idle' });
   };
 
   const processPdfFile = async (file: File) => {
@@ -106,11 +110,21 @@ export const ImportEscalaPdfModal: React.FC<ImportEscalaPdfModalProps> = ({
     setIsLoading(true);
     setErrorMsg(null);
     setFileName(file.name);
+    setStorageFeedback({ status: 'uploading', message: 'Enviando PDF ao Firebase Storage...' });
+
+    const uploadPromise = uploadFileToFirebaseStorage(file, 'escalas');
 
     try {
       const extractedText = await extractTextFromPdf(file);
       if (!extractedText || extractedText.trim().length === 0) {
         throw new Error('Não foi possível extrair texto legível do arquivo PDF.');
+      }
+
+      const uploadRes = await uploadPromise;
+      if (uploadRes.success) {
+        setStorageFeedback({ status: 'done', message: 'Escala PDF armazenada no Firebase Storage.' });
+      } else {
+        setStorageFeedback({ status: 'error', message: uploadRes.error });
       }
 
       const result = parseEscalaText(extractedText, efetivo);
@@ -468,6 +482,21 @@ export const ImportEscalaPdfModal: React.FC<ImportEscalaPdfModalProps> = ({
                   Trocar Arquivo
                 </button>
               </div>
+
+              {storageFeedback.status !== 'idle' && (
+                <div
+                  className={`p-3 rounded-xl border flex items-center gap-2 text-xs ${
+                    storageFeedback.status === 'done'
+                      ? 'bg-sky-50 border-sky-200 text-sky-900'
+                      : storageFeedback.status === 'uploading'
+                      ? 'bg-slate-50 border-slate-200 text-slate-700'
+                      : 'bg-amber-50 border-amber-200 text-amber-900'
+                  }`}
+                >
+                  <Cloud size={15} className="shrink-0" />
+                  <span>{storageFeedback.message}</span>
+                </div>
+              )}
 
               {/* Summary KPIs */}
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">

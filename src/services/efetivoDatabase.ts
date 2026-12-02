@@ -701,8 +701,6 @@ export function calculateDashboardMetrics(efetivo: EfetivoMilitar[]): DashboardM
       percentual: total > 0 ? Math.round((postosCount[p] / total) * 100) : 0,
     }));
 
-  const militaresServicoHoje = efetivo.filter(m => isDeServico(m.situacao));
-
   const ultimosAvisos: DashboardMetrics['ultimosAvisos'] = [
     {
       id: 'aviso-1',
@@ -744,7 +742,6 @@ export function calculateDashboardMetrics(efetivo: EfetivoMilitar[]): DashboardM
     aptosExtra,
     taxaProntidao,
     distribuicaoPostos,
-    militaresServicoHoje,
     ultimosAvisos,
   };
 }

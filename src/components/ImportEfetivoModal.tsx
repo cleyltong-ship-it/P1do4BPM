@@ -12,11 +12,13 @@ import {
   RefreshCw,
   Eye,
   Check,
-  Trash2
+  Trash2,
+  Cloud
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { EfetivoMilitar } from '../types';
 import { parseEfetivoExcel, downloadModeloExcelEfetivo, ParseExcelResult } from '../services/excelEfetivoParser';
+import { uploadFileToFirebaseStorage } from '../services/firebaseStorageService';
 import { cn } from '../lib/utils';
 
 interface ImportEfetivoModalProps {
@@ -39,6 +41,7 @@ export const ImportEfetivoModal: React.FC<ImportEfetivoModalProps> = ({
   const [parseResult, setParseResult] = useState<ParseExcelResult | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [importMode, setImportMode] = useState<'replace' | 'merge'>('replace');
+  const [storageFeedback, setStorageFeedback] = useState<{ status: 'idle' | 'uploading' | 'done' | 'error'; message?: string }>({ status: 'idle' });
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   if (!isOpen) return null;
@@ -46,13 +49,25 @@ export const ImportEfetivoModal: React.FC<ImportEfetivoModalProps> = ({
   const handleFile = async (file: File) => {
     setIsParsing(true);
     setErrorMessage(null);
+    setStorageFeedback({ status: 'uploading', message: 'Enviando planilha ao Firebase Storage...' });
+
+    const uploadPromise = uploadFileToFirebaseStorage(file, 'efetivo');
+
     try {
       const result = await parseEfetivoExcel(file);
       setParseResult(result);
+
+      const uploadRes = await uploadPromise;
+      if (uploadRes.success) {
+        setStorageFeedback({ status: 'done', message: 'Arquivo salvo no Firebase Storage.' });
+      } else {
+        setStorageFeedback({ status: 'error', message: uploadRes.error });
+      }
     } catch (err: any) {
       console.error('Error parsing Excel:', err);
       setErrorMessage(err?.message || 'Falha ao processar o arquivo Excel. Verifique se as colunas estão corretas.');
       setParseResult(null);
+      setStorageFeedback({ status: 'idle' });
     } finally {
       setIsParsing(false);
     }
@@ -77,11 +92,13 @@ export const ImportEfetivoModal: React.FC<ImportEfetivoModalProps> = ({
     // Reset state
     setParseResult(null);
     setErrorMessage(null);
+    setStorageFeedback({ status: 'idle' });
   };
 
   const handleResetFile = () => {
     setParseResult(null);
     setErrorMessage(null);
+    setStorageFeedback({ status: 'idle' });
     if (fileInputRef.current) fileInputRef.current.value = '';
   };
 
@@ -238,6 +255,22 @@ export const ImportEfetivoModal: React.FC<ImportEfetivoModalProps> = ({
                   Trocar Arquivo
                 </button>
               </div>
+
+              {storageFeedback.status !== 'idle' && (
+                <div
+                  className={cn(
+                    "p-3 rounded-xl border flex items-center gap-2 text-xs",
+                    storageFeedback.status === 'done'
+                      ? "bg-sky-50 border-sky-200 text-sky-900"
+                      : storageFeedback.status === 'uploading'
+                      ? "bg-slate-50 border-slate-200 text-slate-700"
+                      : "bg-amber-50 border-amber-200 text-amber-900"
+                  )}
+                >
+                  <Cloud size={15} className="shrink-0" />
+                  <span>{storageFeedback.message}</span>
+                </div>
+              )}
 
               {/* Import Mode Selection */}
               <div className="space-y-2">

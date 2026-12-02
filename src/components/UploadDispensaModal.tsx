@@ -15,7 +15,9 @@ import {
   Eye, 
   ChevronDown, 
   Sparkles,
-  ArrowRight
+  ArrowRight,
+  Cloud,
+  AlertTriangle
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { DispensaMedicaLTS, EfetivoMilitar, PostoGraduacao, TipoAfastamentoSaude } from '../types';
@@ -25,6 +27,7 @@ import {
   parseDispensaDocumentText, 
   addDaysToDate 
 } from '../services/dispensaFileParser';
+import { uploadFileToFirebaseStorage } from '../services/firebaseStorageService';
 
 interface UploadDispensaModalProps {
   isOpen: boolean;
@@ -49,6 +52,11 @@ export const UploadDispensaModal: React.FC<UploadDispensaModalProps> = ({
   const [rawExtractedText, setRawExtractedText] = useState<string>('');
   const [showRawText, setShowRawText] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [storageStatus, setStorageStatus] = useState<'idle' | 'uploading' | 'uploaded' | 'error'>('idle');
+  const [storageProgress, setStorageProgress] = useState<number>(0);
+  const [storageUrl, setStorageUrl] = useState<string | undefined>(undefined);
+  const [storagePath, setStoragePath] = useState<string | undefined>(undefined);
+  const [storageMessage, setStorageMessage] = useState<string | null>(null);
 
   // Form states for manual tweaking of parsed data
   const [matricula, setMatricula] = useState('');
@@ -77,6 +85,11 @@ export const UploadDispensaModal: React.FC<UploadDispensaModalProps> = ({
     setRawExtractedText('');
     setShowRawText(false);
     setErrorMessage(null);
+    setStorageStatus('idle');
+    setStorageProgress(0);
+    setStorageUrl(undefined);
+    setStoragePath(undefined);
+    setStorageMessage(null);
   };
 
   const handleClose = () => {
@@ -98,7 +111,18 @@ export const UploadDispensaModal: React.FC<UploadDispensaModalProps> = ({
     }
 
     setIsProcessing(true);
-    setProgressStep('Iniciando análise do documento...');
+    setProgressStep('Iniciando análise do documento e envio ao Firebase Storage...');
+    setStorageStatus('uploading');
+    setStorageProgress(0);
+    setStorageUrl(undefined);
+    setStoragePath(undefined);
+    setStorageMessage(null);
+
+    const storageUploadPromise = uploadFileToFirebaseStorage(
+      selectedFile,
+      'dispensas',
+      (pct) => setStorageProgress(pct)
+    );
 
     try {
       let extractedText = '';
@@ -118,10 +142,23 @@ export const UploadDispensaModal: React.FC<UploadDispensaModalProps> = ({
       setProgressStep('Interpretando militar, período de afastamento e CID...');
 
       const parsed = parseDispensaDocumentText(extractedText, efetivo);
+      const uploadRes = await storageUploadPromise;
+
+      if (uploadRes.success) {
+        setStorageStatus('uploaded');
+        setStorageUrl(uploadRes.downloadUrl);
+        setStoragePath(uploadRes.storagePath);
+        setStorageMessage('Documento salvo com segurança no Firebase Storage.');
+      } else {
+        setStorageStatus('error');
+        setStorageMessage(uploadRes.error || 'Não foi possível enviar ao Firebase Storage.');
+      }
 
       setExtractedData({
         ...parsed,
         documentoOrigem: selectedFile.name,
+        documentoUrl: uploadRes.downloadUrl,
+        storagePath: uploadRes.storagePath,
         situacao: 'Em Andamento'
       });
 
@@ -141,6 +178,15 @@ export const UploadDispensaModal: React.FC<UploadDispensaModalProps> = ({
 
     } catch (err: any) {
       console.error('Erro no processamento do documento:', err);
+      const uploadRes = await storageUploadPromise.catch(() => null);
+      if (uploadRes?.success) {
+        setStorageStatus('uploaded');
+        setStorageUrl(uploadRes.downloadUrl);
+        setStoragePath(uploadRes.storagePath);
+      } else if (uploadRes) {
+        setStorageStatus('error');
+        setStorageMessage(uploadRes.error || null);
+      }
       setErrorMessage(err.message || 'Falha ao processar arquivo. Verifique se o documento está legível ou cadastre manualmente.');
     } finally {
       setIsProcessing(false);
@@ -198,7 +244,9 @@ export const UploadDispensaModal: React.FC<UploadDispensaModalProps> = ({
       medicoOuJunta: medicoOuJunta.trim() || undefined,
       situacao: 'Em Andamento',
       observacoes: observacoes.trim() || undefined,
-      documentoOrigem: file?.name || 'Atestado_Digitalizado'
+      documentoOrigem: file?.name || 'Atestado_Digitalizado',
+      documentoUrl: storageUrl,
+      storagePath: storagePath
     });
 
     handleClose();
@@ -325,14 +373,38 @@ export const UploadDispensaModal: React.FC<UploadDispensaModalProps> = ({
                 <button
                   type="button"
                   onClick={() => {
-                    setFile(null);
-                    setExtractedData(null);
+                    resetState();
                   }}
                   className="text-xs text-emerald-800 hover:text-emerald-950 font-bold underline cursor-pointer"
                 >
                   Trocar arquivo
                 </button>
               </div>
+
+              {storageStatus !== 'idle' && (
+                <div
+                  className={`p-3 rounded-2xl border flex items-center gap-2.5 text-xs ${
+                    storageStatus === 'uploaded'
+                      ? 'bg-sky-50 border-sky-200 text-sky-900'
+                      : storageStatus === 'uploading'
+                      ? 'bg-slate-50 border-slate-200 text-slate-700'
+                      : 'bg-amber-50 border-amber-200 text-amber-900'
+                  }`}
+                >
+                  {storageStatus === 'uploaded' ? (
+                    <Cloud size={16} className="text-sky-600 shrink-0" />
+                  ) : storageStatus === 'uploading' ? (
+                    <Loader2 size={16} className="animate-spin text-blue-600 shrink-0" />
+                  ) : (
+                    <AlertTriangle size={16} className="text-amber-600 shrink-0" />
+                  )}
+                  <span>
+                    {storageStatus === 'uploading'
+                      ? `Enviando arquivo ao Firebase Storage (${storageProgress}%)...`
+                      : storageMessage}
+                  </span>
+                </div>
+              )}
 
               {/* Form Grid */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">

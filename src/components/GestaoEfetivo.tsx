@@ -184,62 +184,64 @@ export const GestaoEfetivo: React.FC<GestaoEfetivoProps> = ({
   return (
     <div className="space-y-6">
       {/* Top Header Controls */}
-      <div className="bg-white p-6 rounded-2xl border border-line shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
+      <div className="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div>
-          <div className="flex items-center gap-2">
-            <div className="w-9 h-9 rounded-xl bg-blue-950 text-white flex items-center justify-center">
-              <Users size={18} />
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 rounded-xl bg-[#0F2447] text-white flex items-center justify-center shrink-0">
+              <Users size={19} />
             </div>
-            <h2 className="text-xl font-bold text-ink">
-              Banco de Dados do Efetivo
-            </h2>
+            <div>
+              <h2 className="text-lg font-bold text-slate-900">
+                Banco de Dados do Efetivo
+              </h2>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Gestão completa do quadro de militares do 4º BPM — Cadastro, funções, situações operacionais e contatos.
+              </p>
+            </div>
           </div>
-          <p className="text-xs text-ink/60 mt-1">
-            Gestão completa do quadro de militares do 4º BPM — Cadastro, funções, situações operacionais e contatos.
-          </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
           <button
             onClick={onOpenImportPdfModal}
-            className="flex items-center gap-2 px-4 py-2.5 bg-red-700 hover:bg-red-800 text-white rounded-xl text-xs font-semibold shadow-xs transition-all cursor-pointer"
+            className="flex items-center gap-1.5 px-3.5 py-2 bg-[#526782] hover:bg-[#43566E] text-white rounded-xl text-xs font-semibold shadow-2xs transition-colors cursor-pointer"
           >
-            <FileText size={15} />
+            <FileText size={14} />
             Importar Escala (PDF)
           </button>
           <button
             onClick={onOpenImportModal}
-            className="flex items-center gap-2 px-4 py-2.5 bg-blue-950 hover:bg-blue-900 text-white rounded-xl text-xs font-semibold shadow-xs transition-all cursor-pointer"
+            className="flex items-center gap-1.5 px-3.5 py-2 bg-[#0F2447] hover:bg-[#173363] text-white rounded-xl text-xs font-semibold shadow-2xs transition-colors cursor-pointer"
           >
-            <FileSpreadsheet size={15} />
+            <FileSpreadsheet size={14} />
             Importar Excel
           </button>
           <button
             onClick={() => setIsAddModalOpen(true)}
-            className="flex items-center gap-2 px-4 py-2.5 bg-blue-800 hover:bg-blue-700 text-white rounded-xl text-xs font-semibold shadow-xs transition-all cursor-pointer"
+            className="flex items-center gap-1.5 px-3.5 py-2 bg-blue-700 hover:bg-blue-800 text-white rounded-xl text-xs font-semibold shadow-2xs transition-colors cursor-pointer"
           >
-            <UserPlus size={15} />
+            <UserPlus size={14} />
             Novo Militar
           </button>
           <button
             onClick={() => setIsClearModalOpen(true)}
             title="Limpar toda a lista e zerar o banco de dados (0 militares)"
-            className="flex items-center gap-1.5 px-3 py-2.5 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-xl text-xs font-semibold shadow-xs transition-all cursor-pointer"
+            className="flex items-center gap-1.5 px-3 py-2 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-xl text-xs font-semibold transition-colors cursor-pointer"
           >
             <Trash2 size={14} className="text-rose-600" />
-            Limpar Todo Efetivo
+            Limpar Efetivo
           </button>
           <button
             onClick={downloadModeloExcelEfetivo}
             title="Baixar planilha modelo de exemplo com colunas pré-formatadas"
-            className="flex items-center gap-1.5 px-3 py-2.5 bg-slate-100 hover:bg-slate-200 text-ink rounded-xl text-xs font-semibold shadow-xs transition-all cursor-pointer"
+            className="flex items-center gap-1.5 px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-semibold transition-colors cursor-pointer"
           >
             <FileDown size={14} />
             Modelo Excel
           </button>
           <button
             onClick={exportEfetivoCSV}
-            className="flex items-center gap-2 px-3 py-2.5 bg-white border border-line hover:bg-slate-50 text-ink rounded-xl text-xs font-semibold shadow-xs transition-all cursor-pointer"
+            className="flex items-center gap-1.5 px-3 py-2 bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 rounded-xl text-xs font-semibold transition-colors cursor-pointer"
           >
             <Download size={14} />
             Exportar CSV
@@ -251,7 +253,7 @@ export const GestaoEfetivo: React.FC<GestaoEfetivoProps> = ({
               }
             }}
             title="Restaurar dados padrão"
-            className="p-2.5 text-ink/40 hover:text-ink hover:bg-slate-100 rounded-xl transition-all cursor-pointer"
+            className="p-2 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-xl transition-colors cursor-pointer"
           >
             <RotateCcw size={16} />
           </button>
@@ -260,28 +262,25 @@ export const GestaoEfetivo: React.FC<GestaoEfetivoProps> = ({
 
       {/* Quick Battalion Readiness & Scale Summary */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
-        <div className="bg-white p-3.5 rounded-2xl border border-line shadow-2xs flex items-center justify-between">
-          <span className="text-ink/60 font-mono text-[11px]">Efetivo Total:</span>
-          <span className="font-bold font-mono text-ink text-sm">{efetivo.length}</span>
+        <div className="bg-white p-3.5 rounded-2xl border border-slate-200/80 shadow-xs flex items-center justify-between">
+          <span className="text-slate-500 font-medium">Efetivo Total</span>
+          <span className="font-extrabold font-mono text-slate-900 text-base tabular-nums">{efetivo.length}</span>
         </div>
-        <div className="bg-blue-50 p-3.5 rounded-2xl border border-blue-200 shadow-2xs flex items-center justify-between">
-          <span className="text-blue-900 font-mono text-[11px] font-semibold flex items-center gap-1.5">
-            <span className="w-2 h-2 rounded-full bg-blue-600 animate-pulse"></span>
-            Em Escala (Postos):
-          </span>
-          <span className="font-black font-mono text-blue-950 text-sm">
+        <div className="bg-white p-3.5 rounded-2xl border border-slate-200/80 shadow-xs flex items-center justify-between">
+          <span className="text-slate-600 font-medium">Em Escala (Postos)</span>
+          <span className="font-extrabold font-mono text-[#0F2447] text-base tabular-nums">
             {efetivo.filter(m => isEmEscala(m.situacao)).length}
           </span>
         </div>
-        <div className="bg-slate-100 p-3.5 rounded-2xl border border-slate-200 shadow-2xs flex items-center justify-between">
-          <span className="text-slate-800 font-mono text-[11px] font-semibold">À Disposição:</span>
-          <span className="font-black font-mono text-slate-900 text-sm">
+        <div className="bg-white p-3.5 rounded-2xl border border-slate-200/80 shadow-xs flex items-center justify-between">
+          <span className="text-slate-600 font-medium">À Disposição</span>
+          <span className="font-extrabold font-mono text-slate-800 text-base tabular-nums">
             {efetivo.filter(m => isADisposicao(m.situacao)).length}
           </span>
         </div>
-        <div className="bg-amber-50 p-3.5 rounded-2xl border border-amber-200 shadow-2xs flex items-center justify-between">
-          <span className="text-amber-900 font-mono text-[11px] font-semibold">Afastados (LTS/Férias):</span>
-          <span className="font-black font-mono text-amber-950 text-sm">
+        <div className="bg-white p-3.5 rounded-2xl border border-slate-200/80 shadow-xs flex items-center justify-between">
+          <span className="text-amber-700 font-medium">Afastados (LTS/Férias)</span>
+          <span className="font-extrabold font-mono text-amber-800 text-base tabular-nums">
             {efetivo.filter(m => isAfastado(m.situacao)).length}
           </span>
         </div>
@@ -691,7 +690,7 @@ export const GestaoEfetivo: React.FC<GestaoEfetivoProps> = ({
                 </button>
                 <button
                   type="submit"
-                  className="px-4 py-2 bg-emerald-950 text-white rounded-xl font-bold hover:bg-emerald-900 cursor-pointer"
+                  className="px-4 py-2 bg-[#0F2447] text-white rounded-xl font-bold hover:bg-[#173363] cursor-pointer"
                 >
                   Salvar Militar no Banco
                 </button>
@@ -831,7 +830,7 @@ export const GestaoEfetivo: React.FC<GestaoEfetivoProps> = ({
                 </button>
                 <button
                   type="submit"
-                  className="px-4 py-2 bg-emerald-950 text-white rounded-xl font-bold hover:bg-emerald-900 cursor-pointer"
+                  className="px-4 py-2 bg-[#0F2447] text-white rounded-xl font-bold hover:bg-[#173363] cursor-pointer"
                 >
                   Atualizar Dados
                 </button>

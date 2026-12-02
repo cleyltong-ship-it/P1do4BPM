@@ -10,10 +10,12 @@ import {
   Users, 
   Loader2, 
   HelpCircle,
-  ArrowRight
+  ArrowRight,
+  Cloud
 } from 'lucide-react';
 import { PrevisaoFerias, EfetivoMilitar } from '../types';
 import { parseExcelFerias, parsePdfFerias, ParseFeriasResult } from '../services/feriasFileParser';
+import { uploadFileToFirebaseStorage } from '../services/firebaseStorageService';
 
 interface ImportFeriasModalProps {
   isOpen: boolean;
@@ -35,6 +37,7 @@ export const ImportFeriasModal: React.FC<ImportFeriasModalProps> = ({
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [importMode, setImportMode] = useState<'replace' | 'merge'>('replace');
   const [targetYear, setTargetYear] = useState<number>(new Date().getFullYear());
+  const [storageFeedback, setStorageFeedback] = useState<{ status: 'idle' | 'uploading' | 'done' | 'error'; message?: string }>({ status: 'idle' });
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   if (!isOpen) return null;
@@ -63,12 +66,22 @@ export const ImportFeriasModal: React.FC<ImportFeriasModalProps> = ({
       return;
     }
 
+    setStorageFeedback({ status: 'uploading', message: 'Enviando arquivo ao Firebase Storage...' });
+    const uploadPromise = uploadFileToFirebaseStorage(file, 'ferias');
+
     try {
       let result: ParseFeriasResult;
       if (isPdf) {
         result = await parsePdfFerias(file, targetYear, efetivo);
       } else {
         result = await parseExcelFerias(file, targetYear, efetivo);
+      }
+
+      const uploadRes = await uploadPromise;
+      if (uploadRes.success) {
+        setStorageFeedback({ status: 'done', message: 'Arquivo salvo no Firebase Storage.' });
+      } else {
+        setStorageFeedback({ status: 'error', message: uploadRes.error });
       }
 
       if (result.records.length === 0) {
@@ -81,6 +94,7 @@ export const ImportFeriasModal: React.FC<ImportFeriasModalProps> = ({
       console.error('Erro ao processar arquivo de férias:', err);
       setErrorMessage(`Falha no processamento: ${err?.message || 'Arquivo corrompido ou ilegível.'}`);
       setParseResult(null);
+      setStorageFeedback({ status: 'idle' });
     } finally {
       setIsLoading(false);
     }
@@ -113,6 +127,7 @@ export const ImportFeriasModal: React.FC<ImportFeriasModalProps> = ({
     setParseResult(null);
     setErrorMessage(null);
     setIsLoading(false);
+    setStorageFeedback({ status: 'idle' });
     if (fileInputRef.current) fileInputRef.current.value = '';
   };
 
@@ -259,6 +274,21 @@ export const ImportFeriasModal: React.FC<ImportFeriasModalProps> = ({
                   Trocar arquivo
                 </button>
               </div>
+
+              {storageFeedback.status !== 'idle' && (
+                <div
+                  className={`p-3 rounded-xl border flex items-center gap-2 text-xs ${
+                    storageFeedback.status === 'done'
+                      ? 'bg-sky-50 border-sky-200 text-sky-900'
+                      : storageFeedback.status === 'uploading'
+                      ? 'bg-slate-50 border-slate-200 text-slate-700'
+                      : 'bg-amber-50 border-amber-200 text-amber-900'
+                  }`}
+                >
+                  <Cloud size={15} className="shrink-0" />
+                  <span>{storageFeedback.message}</span>
+                </div>
+              )}
 
               {/* Stats badges */}
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">

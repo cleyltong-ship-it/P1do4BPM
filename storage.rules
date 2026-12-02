@@ -1,0 +1,29 @@
+rules_version = '2';
+
+service firebase.storage {
+  match /b/{bucket}/o {
+    // Bloqueio padrão global
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+
+    // Arquivos enviados por usuários autenticados e com e-mail verificado
+    match /users/{userId}/{category}/{fileName} {
+      allow read: if request.auth != null
+        && request.auth.uid == userId
+        && request.auth.token.email_verified == true;
+
+      allow create, update: if request.auth != null
+        && request.auth.uid == userId
+        && request.auth.token.email_verified == true
+        && category in ['efetivo', 'ferias', 'dispensas', 'escalas', 'extras']
+        && request.resource != null
+        && request.resource.size > 0
+        && request.resource.size < 25 * 1024 * 1024;
+
+      allow delete: if request.auth != null
+        && request.auth.uid == userId
+        && request.auth.token.email_verified == true;
+    }
+  }
+}
