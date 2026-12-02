@@ -73,8 +73,8 @@ export function makeOwnedDocId(ownerId: string, rawId: string, prefix = 'DOC'): 
 }
 
 function clampStr(val: string | undefined | null, maxLen: number, fallback = ''): string {
-  const s = (val ?? fallback).toString().trim();
-  return s.slice(0, maxLen);
+  const s = (val ?? '').toString().trim();
+  return (s.length > 0 ? s : fallback).slice(0, maxLen);
 }
 
 function clampInt(val: number | undefined | null, min: number, max: number, fallback: number): number {
@@ -123,7 +123,11 @@ export async function ensureUserProfile(user: User): Promise<{ isNewUser: boolea
   const ref = doc(db, 'users', user.uid);
   try {
     const snap = await getDoc(ref);
-    const displayName = clampStr(user.displayName || user.email?.split('@')[0], 120, 'Usuário 4º BPM');
+    const displayName = clampStr(
+      user.displayName || user.email?.split('@')[0],
+      120,
+      'Usuário 4º BPM'
+    );
     const email = clampStr(user.email, 200, 'sem-email@pmal.gov.br');
 
     if (!snap.exists()) {

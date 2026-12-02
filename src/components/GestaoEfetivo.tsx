@@ -100,6 +100,7 @@ export const GestaoEfetivo: React.FC<GestaoEfetivoProps> = ({
   const [newContato, setNewContato] = useState('(82) 988');
   const [newEscalaTipo, setNewEscalaTipo] = useState<EscalaTipo>('SOLO');
   const [newObservacao, setNewObservacao] = useState('');
+  const [formError, setFormError] = useState<string | null>(null);
 
   const isAfastado = (s: string) => ['férias', 'ferias', 'lts', 'dispensa'].some(t => (s || '').toLowerCase().includes(t));
   const isADisposicao = (s: string) => {
@@ -132,22 +133,23 @@ export const GestaoEfetivo: React.FC<GestaoEfetivoProps> = ({
 
   const handleCreateSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newNomeGuerra || !newNomeCompleto) {
-      alert('Preencha ao menos o Nome de Guerra e Nome Completo.');
+    if (!newNomeGuerra.trim() || !newNomeCompleto.trim()) {
+      setFormError('Preencha ao menos o Nome de Guerra e o Nome Completo.');
       return;
     }
 
+    setFormError(null);
     onAddMilitar({
-      matricula: newMatricula || `${Math.floor(10000 + Math.random() * 90000)}-${Math.floor(Math.random() * 9)}`,
+      matricula: newMatricula.trim() || `${Math.floor(10000 + Math.random() * 90000)}-${Math.floor(Math.random() * 9)}`,
       postoGraduacao: newPosto,
-      nomeGuerra: newNomeGuerra,
-      nomeCompleto: newNomeCompleto,
+      nomeGuerra: newNomeGuerra.trim(),
+      nomeCompleto: newNomeCompleto.trim(),
       situacao: newSituacao,
-      funcao: newFuncao,
-      contato: newContato,
+      funcao: newFuncao.trim(),
+      contato: newContato.trim(),
       dataAdmissao: new Date().toISOString().split('T')[0],
       escalaTipo: newEscalaTipo,
-      observacao: newObservacao,
+      observacao: newObservacao.trim(),
     });
 
     // Reset fields
@@ -550,6 +552,12 @@ export const GestaoEfetivo: React.FC<GestaoEfetivoProps> = ({
             </div>
 
             <form onSubmit={handleCreateSubmit} className="space-y-4 text-xs">
+              {formError && (
+                <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs flex items-center gap-2">
+                  <AlertCircle size={15} className="shrink-0" />
+                  <span>{formError}</span>
+                </div>
+              )}
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="font-bold text-ink/70 block mb-1">Posto / Graduação</label>

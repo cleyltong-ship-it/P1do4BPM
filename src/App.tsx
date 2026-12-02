@@ -78,6 +78,7 @@ import { GestaoServicosExtras } from './components/GestaoServicosExtras';
 import { GestaoFerias } from './components/GestaoFerias';
 import { GestaoDispensas } from './components/GestaoDispensas';
 import { GestaoSupervisores } from './components/GestaoSupervisores';
+import { GestaoClassificacoes } from './components/GestaoClassificacoes';
 import { ImportEfetivoModal } from './components/ImportEfetivoModal';
 import { ImportEscalaPdfModal } from './components/ImportEscalaPdfModal';
 import {
@@ -97,7 +98,13 @@ import {
 } from './services/supervisoresDatabase';
 import { MESES_DO_ANO } from './services/feriasFileParser';
 
-type MainTab = 'visao_geral' | 'efetivo' | 'ferias_lts' | 'extras' | 'supervisores';
+type MainTab =
+  | 'visao_geral'
+  | 'efetivo'
+  | 'ferias_lts'
+  | 'extras'
+  | 'supervisores'
+  | 'classificacoes';
 type FeriasLtsSubTab = 'ferias' | 'dispensas';
 
 type AuthMode = 'login' | 'register' | 'reset';
@@ -161,6 +168,7 @@ export default function App() {
   const [isImportModalOpen, setIsImportModalOpen] = useState(false);
   const [isImportPdfModalOpen, setIsImportPdfModalOpen] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [toastType, setToastType] = useState<'success' | 'error'>('success');
 
   const currentMonthIndex = new Date().getMonth();
   const currentMonthName = MESES_DO_ANO[currentMonthIndex];
@@ -220,6 +228,11 @@ export default function App() {
 
     const initCloud = async () => {
       try {
+        const tokenRes = await user.getIdTokenResult();
+        if (!tokenRes.claims.email_verified) {
+          await user.getIdToken(true);
+        }
+
         const { isNewUser } = await ensureUserProfile(user);
 
         if (isNewUser) {
@@ -283,7 +296,8 @@ export default function App() {
     };
   }, [authReady, user, isEmailVerified, emailVerifiedTick]);
 
-  const showToast = (msg: string, duration = 4000) => {
+  const showToast = (msg: string, duration = 4000, type: 'success' | 'error' = 'success') => {
+    setToastType(type);
     setToastMessage(msg);
     setTimeout(() => setToastMessage(null), duration);
   };
@@ -391,6 +405,7 @@ export default function App() {
     setAuthSuccessMessage(null);
     try {
       await auth.currentUser.reload();
+      await auth.currentUser.getIdToken(true);
       setUser(auth.currentUser);
       setEmailVerifiedTick((t) => t + 1);
       if (!auth.currentUser.emailVerified) {
@@ -444,11 +459,16 @@ export default function App() {
 
   const reportMutationError = (err: unknown, fallback: string) => {
     const raw = err instanceof Error ? err.message : String(err);
-    if (raw.toLowerCase().includes('quota exceeded')) {
-      showToast('Limite diário do Firestore atingido. A cota será redefinida amanhã.', 6000);
+    const lower = raw.toLowerCase();
+    if (lower.includes('quota exceeded')) {
+      showToast('Limite diário do Firestore atingido. A cota será redefinida amanhã.', 6000, 'error');
       return;
     }
-    showToast(fallback, 5000);
+    if (lower.includes('permission') || lower.includes('insufficient permissions')) {
+      showToast('Permissão negada no Firebase. Saia e entre novamente para atualizar sua sessão.', 6000, 'error');
+      return;
+    }
+    showToast(fallback, 5000, 'error');
   };
 
   // Helper to sync eligible officers to Firestore supervisores collection
@@ -507,20 +527,40 @@ export default function App() {
   // Handlers for Efetivo (Firestore)
   const handleAddMilitar = async (m: Omit<EfetivoMilitar, 'id'>) => {
     if (!user) return;
+    const matDigits = m.matricula ? m.matricula.replace(/\D/g, '') : '';
+    const candidateId = matDigits
+      ? `PM-${matDigits}-${Date.now() % 1000}`
+      : `PM-${Date.now()}`;
+
+    let createdId: string;
     try {
-      const matDigits = m.matricula ? m.matricula.replace(/\D/g, '') : '';
-      const candidateId = matDigits
-        ? `PM-${matDigits}-${Date.now() % 1000}`
-        : `PM-${Date.now()}`;
-      const createdId = await fsAddMilitar(user.uid, m, candidateId);
-      const created: EfetivoMilitar = { ...m, id: createdId };
-      if (isElegivelSupervisor(created)) {
-        await syncEligibleSupervisorsInCloud(user.uid, [created, ...efetivo]);
+      createdId = await fsAddMilitar(user.uid, m, candidateId);
+    } catch (firstErr) {
+      const raw = firstErr instanceof Error ? firstErr.message : String(firstErr);
+      if (raw.toLowerCase().includes('permission')) {
+        try {
+          await user.getIdToken(true);
+          await ensureUserProfile(user);
+          createdId = await fsAddMilitar(user.uid, m, candidateId);
+        } catch (retryErr) {
+          reportMutationError(retryErr, 'Erro ao salvar militar no Firebase.');
+          return;
+        }
+      } else {
+        reportMutationError(firstErr, 'Erro ao salvar militar no Firebase.');
+        return;
       }
-      showToast(`${created.postoGraduacao} ${created.nomeGuerra} salvo no Firebase!`);
-    } catch (err) {
-      reportMutationError(err, 'Erro ao salvar militar no Firebase.');
     }
+
+    const created: EfetivoMilitar = { ...m, id: createdId };
+    if (isElegivelSupervisor(created)) {
+      try {
+        await syncEligibleSupervisorsInCloud(user.uid, [created, ...efetivo]);
+      } catch (supErr) {
+        console.warn('Aviso ao sincronizar supervisor:', supErr);
+      }
+    }
+    showToast(`${created.postoGraduacao} ${created.nomeGuerra} salvo no Firebase!`);
   };
 
   const handleUpdateMilitar = async (id: string, updates: Partial<EfetivoMilitar>) => {
@@ -866,6 +906,7 @@ export default function App() {
     { id: 'ferias_lts', label: 'Férias & LTS' },
     { id: 'extras', label: 'Serviços Extras' },
     { id: 'supervisores', label: 'Supervisores' },
+    { id: 'classificacoes', label: 'Classificações' },
   ];
 
   // Loading state before Firebase Auth resolves
@@ -1346,8 +1387,13 @@ export default function App() {
             exit={{ opacity: 0, y: -16 }}
             className="fixed top-24 right-4 sm:right-6 z-50 bg-[#0F2447] text-white px-4 py-3 rounded-2xl shadow-xl border border-slate-700 flex items-center gap-3 text-xs font-medium max-w-sm"
           >
-            <div className="w-6 h-6 rounded-full bg-emerald-500 text-white flex items-center justify-center shrink-0">
-              <CheckCircle2 size={15} />
+            <div
+              className={cn(
+                'w-6 h-6 rounded-full text-white flex items-center justify-center shrink-0',
+                toastType === 'error' ? 'bg-red-500' : 'bg-emerald-500'
+              )}
+            >
+              {toastType === 'error' ? <AlertCircle size={15} /> : <CheckCircle2 size={15} />}
             </div>
             <span>{toastMessage}</span>
           </motion.div>
@@ -1524,6 +1570,18 @@ export default function App() {
                 onRemoverOperacao={handleRemoverOperacao}
                 onSyncFromEfetivo={handleSyncSupervisores}
               />
+            </motion.div>
+          )}
+
+          {mainTab === 'classificacoes' && (
+            <motion.div
+              key="tab-classificacoes"
+              initial={{ opacity: 0, y: 6 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -6 }}
+              transition={{ duration: 0.15 }}
+            >
+              <GestaoClassificacoes efetivo={efetivo} />
             </motion.div>
           )}
         </AnimatePresence>
