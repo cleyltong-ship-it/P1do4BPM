@@ -1581,7 +1581,13 @@ export default function App() {
               exit={{ opacity: 0, y: -6 }}
               transition={{ duration: 0.15 }}
             >
-              <GestaoClassificacoes efetivo={efetivo} />
+              <GestaoClassificacoes
+                efetivo={efetivo}
+                onOpenAddMilitar={() => {
+                  setMainTab('efetivo');
+                  setIsAddModalOpen(true);
+                }}
+              />
             </motion.div>
           )}
         </AnimatePresence>
