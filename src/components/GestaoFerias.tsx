@@ -41,10 +41,9 @@ import {
   LabelList
 } from 'recharts';
 import * as XLSX from 'xlsx';
-import { jsPDF } from 'jspdf';
-import autoTable from 'jspdf-autotable';
 import { PrevisaoFerias, MesAno, EfetivoMilitar, PostoGraduacao, CategoriaEscalaFerias } from '../types';
 import { MESES_DO_ANO } from '../services/feriasFileParser';
+import { generateRelatorioFeriasPdf } from '../services/pdfReportService';
 import { ImportFeriasModal } from './ImportFeriasModal';
 
 export type CategoriaDesconto = 'Administrativo' | 'P2' | 'Oficiais' | 'À Disposição';
@@ -642,49 +641,15 @@ export const GestaoFerias: React.FC<GestaoFeriasProps> = ({
   };
 
   // Export to PDF
-  const handleExportPdf = () => {
-    const doc = new jsPDF({ orientation: 'landscape' });
-    
-    // Header
-    doc.setFontSize(14);
-    doc.setFont('helvetica', 'bold');
-    doc.text(`POLÍCIA MILITAR - 4º BPM / CPMR`, 14, 15);
-    doc.setFontSize(11);
-    doc.text(`RELAÇÃO DO PLANO GERAL DE FÉRIAS - ANO ${selectedYear}`, 14, 22);
-    doc.setFontSize(9);
-    doc.setFont('helvetica', 'normal');
-    doc.text(
-      `Filtro: ${selectedMonth === 'TODOS' ? 'Todos os Meses' : selectedMonth} | Total de Militares: ${filteredFerias.length} | Impacto Operacional: ${currentSelectedStats.impactoOperacional} policiais (Descontados: ${currentSelectedStats.descontados})`, 
-      14, 
-      28
+  const handleExportPdf = async () => {
+    await generateRelatorioFeriasPdf(
+      filteredFerias,
+      selectedYear,
+      selectedMonth,
+      currentSelectedStats.impactoOperacional,
+      currentSelectedStats.descontados,
+      getMilitarCategoria
     );
-
-    const tableRows = filteredFerias.map((f, i) => {
-      const cat = getMilitarCategoria(f);
-      return [
-        String(i + 1),
-        f.mesPrevisto,
-        f.posto,
-        f.nome,
-        f.matricula,
-        cat,
-        cat === 'Operacional' ? 'Operacional (Rua)' : `Desc. (${cat})`,
-        `${f.periodoDias || 30} dias`,
-        f.situacao
-      ];
-    });
-
-    autoTable(doc, {
-      startY: 32,
-      head: [['Nº', 'Mês', 'Posto', 'Nome Completo', 'Matrícula', 'Classificação', 'Impacto', 'Período', 'Situação']],
-      body: tableRows,
-      theme: 'grid',
-      styles: { fontSize: 8, cellPadding: 2 },
-      headStyles: { fillColor: [6, 78, 59], textColor: [255, 255, 255], fontStyle: 'bold' },
-      alternateRowStyles: { fillColor: [248, 250, 252] }
-    });
-
-    doc.save(`Plano_Ferias_${selectedYear}_4BPM.pdf`);
   };
 
   return (
@@ -734,11 +699,11 @@ export const GestaoFerias: React.FC<GestaoFeriasProps> = ({
 
           <button
             onClick={handleExportPdf}
-            className="px-3 py-2 rounded-xl bg-white hover:bg-slate-50 text-slate-700 font-semibold text-xs flex items-center gap-1.5 border border-slate-200 transition-colors cursor-pointer"
-            title="Exportar relatório para PDF (.pdf)"
+            className="px-3.5 py-2 rounded-xl bg-[#0F2447] hover:bg-[#173363] text-white font-semibold text-xs flex items-center gap-1.5 shadow-2xs transition-colors cursor-pointer"
+            title="Gerar relatório isolado de férias em PDF"
           >
             <FileText size={15} />
-            <span>PDF</span>
+            <span>Gerar Relatório (PDF)</span>
           </button>
         </div>
       </div>

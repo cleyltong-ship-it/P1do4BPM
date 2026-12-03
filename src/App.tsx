@@ -20,10 +20,15 @@ import {
 import { motion, AnimatePresence } from 'motion/react';
 import { cn } from './lib/utils';
 import {
+  ClassificacaoKey,
   EfetivoMilitar,
   DashboardMetrics,
   DispensaMedicaLTS,
+  PostoGraduacao,
   PrevisaoFerias,
+  QuadroOficial,
+  QuadroVagasClassificacao,
+  SoldierService,
   SupervisorOficial,
 } from './types';
 import {
@@ -65,7 +70,13 @@ import {
   fsRegistrarOperacao,
   fsRemoverOperacao,
   fsSyncSupervisores,
+  DEFAULT_QUADRO_VAGAS,
+  subscribeQuadroVagas,
+  fsSaveQuadroVagas,
+  getClassificacaoAutomatica,
+  subscribeExtrasRegistros,
 } from './services/firestoreSyncService';
+import { loadLocalExtrasData } from './services/googleSheetsExtrasService';
 import {
   INITIAL_EFETIVO,
   getEfetivo,
@@ -161,6 +172,10 @@ export default function App() {
   const [ferias, setFerias] = useState<PrevisaoFerias[]>([]);
   const [dispensas, setDispensas] = useState<DispensaMedicaLTS[]>([]);
   const [supervisores, setSupervisores] = useState<SupervisorOficial[]>([]);
+  const [extrasRegistros, setExtrasRegistros] = useState<SoldierService[]>(() => loadLocalExtrasData() || []);
+  const [quadroVagas, setQuadroVagas] = useState<QuadroVagasClassificacao>(() => ({
+    ...DEFAULT_QUADRO_VAGAS,
+  }));
   const [metrics, setMetrics] = useState<DashboardMetrics | null>(() =>
     calculateDashboardMetrics([])
   );
@@ -209,6 +224,7 @@ export default function App() {
         setFerias([]);
         setDispensas([]);
         setSupervisores([]);
+        setQuadroVagas({ ...DEFAULT_QUADRO_VAGAS });
         setMetrics(calculateDashboardMetrics([]));
       }
     });
@@ -225,6 +241,8 @@ export default function App() {
     let unsubFerias: (() => void) | undefined;
     let unsubDispensas: (() => void) | undefined;
     let unsubSups: (() => void) | undefined;
+    let unsubQuadroVagas: (() => void) | undefined;
+    let unsubExtras: (() => void) | undefined;
 
     const initCloud = async () => {
       try {
@@ -273,6 +291,19 @@ export default function App() {
           setSupervisores(merged);
           saveSupervisores(merged);
         });
+
+        unsubQuadroVagas = subscribeQuadroVagas(user.uid, (vagas) => {
+          setQuadroVagas(vagas);
+        });
+
+        unsubExtras = subscribeExtrasRegistros(user.uid, (items) => {
+          if (items.length > 0) {
+            setExtrasRegistros(items);
+          } else {
+            const cached = loadLocalExtrasData();
+            if (cached && cached.length > 0) setExtrasRegistros(cached);
+          }
+        });
       } catch (err: any) {
         console.error('Erro ao conectar Firestore:', err);
         const msg = String(err?.message || '');
@@ -293,6 +324,8 @@ export default function App() {
       unsubFerias?.();
       unsubDispensas?.();
       unsubSups?.();
+      unsubQuadroVagas?.();
+      unsubExtras?.();
     };
   }, [authReady, user, isEmailVerified, emailVerifiedTick]);
 
@@ -569,6 +602,92 @@ export default function App() {
       await fsUpdateMilitar(id, updates);
     } catch (err) {
       reportMutationError(err, 'Erro ao atualizar militar no Firebase.');
+    }
+  };
+
+  const handleSaveQuadroVagas = async (vagas: QuadroVagasClassificacao) => {
+    if (!user) return;
+    try {
+      await fsSaveQuadroVagas(user.uid, vagas);
+      showToast('Vagas previstas do quadro salvas no Firebase.');
+    } catch (err) {
+      reportMutationError(err, 'Erro ao salvar vagas previstas no Firebase.');
+    }
+  };
+
+  const handleReclassificarMilitar = async (
+    militarId: string,
+    targetKey: ClassificacaoKey | null,
+    targetFuncao?: string | null
+  ) => {
+    if (!user) return;
+    const militar = efetivo.find((m) => m.id === militarId);
+    if (!militar) return;
+    const autoKey = getClassificacaoAutomatica(militar.postoGraduacao, militar.quadroOficial);
+    const nextClassif = targetKey && targetKey !== autoKey ? targetKey : undefined;
+    const nextFuncao =
+      targetKey === null
+        ? undefined
+        : targetFuncao && targetFuncao.trim()
+        ? targetFuncao.trim()
+        : undefined;
+
+    try {
+      const updates: Partial<EfetivoMilitar> = {
+        classificacaoPosto: nextClassif,
+        classificacaoFuncao: nextFuncao,
+      };
+      await fsUpdateMilitar(militarId, updates);
+
+      // Se a função específica já estava atribuída manualmente a outro militar, libera a atribuição anterior dele
+      if (nextFuncao) {
+        const previousHolder = efetivo.find(
+          (other) => other.id !== militarId && other.classificacaoFuncao === nextFuncao
+        );
+        if (previousHolder) {
+          await fsUpdateMilitar(previousHolder.id, { classificacaoFuncao: undefined });
+        }
+      }
+
+      if (nextClassif && nextFuncao) {
+        showToast(
+          `${militar.postoGraduacao} ${militar.nomeGuerra} classificado em ${nextClassif} (${nextFuncao}).`
+        );
+      } else if (nextClassif) {
+        showToast(
+          `${militar.postoGraduacao} ${militar.nomeGuerra} classificado manualmente em vaga de ${nextClassif}.`
+        );
+      } else if (nextFuncao) {
+        showToast(
+          `${militar.postoGraduacao} ${militar.nomeGuerra} alocado na função "${nextFuncao}".`
+        );
+      } else {
+        showToast(
+          `${militar.postoGraduacao} ${militar.nomeGuerra} restaurado para sua classificação automática (${autoKey}).`
+        );
+      }
+    } catch (err) {
+      reportMutationError(err, 'Erro ao atualizar classificação no Firebase.');
+    }
+  };
+
+  const handleUpdateQuadroOficial = async (militarId: string, quadro: QuadroOficial) => {
+    if (!user) return;
+    const militar = efetivo.find((m) => m.id === militarId);
+    if (!militar) return;
+    const newAutoKey = getClassificacaoAutomatica(militar.postoGraduacao, quadro);
+    const updates: Partial<EfetivoMilitar> = { quadroOficial: quadro };
+    if (militar.classificacaoPosto && militar.classificacaoPosto === newAutoKey) {
+      updates.classificacaoPosto = undefined;
+    }
+    if (militar.classificacaoFuncao) {
+      updates.classificacaoFuncao = undefined;
+    }
+    try {
+      await fsUpdateMilitar(militarId, updates);
+      showToast(`${militar.postoGraduacao} ${militar.nomeGuerra} definido como ${quadro}.`, 3000);
+    } catch (err) {
+      reportMutationError(err, 'Erro ao atualizar quadro do oficial no Firebase.');
     }
   };
 
@@ -1416,6 +1535,9 @@ export default function App() {
                 efetivo={efetivo}
                 ferias={ferias}
                 dispensas={dispensas}
+                supervisores={supervisores}
+                extras={extrasRegistros}
+                quadroVagas={quadroVagas}
                 onNavigateToExtras={() => setMainTab('extras')}
                 onNavigateToEfetivo={() => setMainTab('efetivo')}
                 onNavigateToFerias={() => {
@@ -1583,6 +1705,10 @@ export default function App() {
             >
               <GestaoClassificacoes
                 efetivo={efetivo}
+                quadroVagas={quadroVagas}
+                onSaveQuadroVagas={handleSaveQuadroVagas}
+                onReclassificarMilitar={handleReclassificarMilitar}
+                onUpdateQuadroOficial={handleUpdateQuadroOficial}
                 onOpenAddMilitar={() => {
                   setMainTab('efetivo');
                   setIsAddModalOpen(true);

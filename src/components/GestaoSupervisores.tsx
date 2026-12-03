@@ -15,6 +15,7 @@ import {
   Award,
   AlertCircle,
   Check,
+  FileDown,
 } from 'lucide-react';
 import { EfetivoMilitar, PostoGraduacao, SupervisorOficial } from '../types';
 import {
@@ -22,6 +23,7 @@ import {
   calcularDiasSemOperacao,
   isComandanteOuSubcomandante,
 } from '../services/supervisoresDatabase';
+import { generateRelatorioSupervisoresPdf } from '../services/pdfReportService';
 
 interface GestaoSupervisoresProps {
   supervisores: SupervisorOficial[];
@@ -102,6 +104,7 @@ export const GestaoSupervisores: React.FC<GestaoSupervisoresProps> = ({
 
   // Confirmação inline de remoção
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [isGeneratingPdf, setIsGeneratingPdf] = useState(false);
 
   const historyOficial = useMemo(
     () => supervisores.find((s) => s.id === historyOficialId) || null,
@@ -400,6 +403,23 @@ export const GestaoSupervisores: React.FC<GestaoSupervisoresProps> = ({
           >
             <RefreshCw size={13} />
             <span>Sincronizar Efetivo</span>
+          </button>
+
+          <button
+            type="button"
+            disabled={isGeneratingPdf}
+            onClick={async () => {
+              setIsGeneratingPdf(true);
+              try {
+                await generateRelatorioSupervisoresPdf(filteredSupervisores, historicoGeral, kpis);
+              } finally {
+                setIsGeneratingPdf(false);
+              }
+            }}
+            className="px-3.5 py-2 rounded-xl bg-white border border-slate-200 hover:bg-slate-50 disabled:opacity-60 text-[#0F2447] text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+          >
+            <FileDown size={14} />
+            <span>{isGeneratingPdf ? 'Gerando PDF...' : 'Gerar Relatório (PDF)'}</span>
           </button>
         </div>
       </div>

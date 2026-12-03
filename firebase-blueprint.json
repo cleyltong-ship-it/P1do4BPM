@@ -56,6 +56,27 @@
           "type": "string",
           "enum": ["Cel", "Ten-Cel", "Maj", "Cap", "1º Ten", "2º Ten", "Subten", "1º Sgt", "2º Sgt", "3º Sgt", "Cb", "Sd"]
         },
+        "quadroOficial": {
+          "type": "string",
+          "enum": ["QOEM", "QOE"]
+        },
+        "classificacaoPosto": {
+          "type": "string",
+          "enum": [
+            "Cel QOEM", "Cel QOE",
+            "Ten-Cel QOEM", "Ten-Cel QOE",
+            "Maj QOEM", "Maj QOE",
+            "Cap QOEM", "Cap QOE",
+            "1º Ten QOEM", "1º Ten QOE",
+            "2º Ten QOEM", "2º Ten QOE",
+            "Cel", "Ten-Cel", "Maj", "Cap", "1º Ten", "2º Ten",
+            "Subten", "1º Sgt", "2º Sgt", "3º Sgt", "Cb", "Sd"
+          ]
+        },
+        "classificacaoFuncao": {
+          "type": "string",
+          "maxLength": 120
+        },
         "nomeGuerra": {
           "type": "string",
           "minLength": 1,
@@ -468,6 +489,62 @@
         }
       },
       "required": ["ownerId", "name", "historyEntries", "futureEntries", "createdAt", "updatedAt"]
+    },
+    "ClassificacaoQuadro": {
+      "title": "ClassificacaoQuadro",
+      "description": "Quantidade de vagas previstas por patente ou graduação no quadro da unidade.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "vagasCel": { "type": "integer" },
+        "vagasCelQoe": { "type": "integer" },
+        "vagasTenCel": { "type": "integer" },
+        "vagasTenCelQoe": { "type": "integer" },
+        "vagasMaj": { "type": "integer" },
+        "vagasMajQoe": { "type": "integer" },
+        "vagasCap": { "type": "integer" },
+        "vagasCapQoe": { "type": "integer" },
+        "vagas1Ten": { "type": "integer" },
+        "vagas1TenQoe": { "type": "integer" },
+        "vagas2Ten": { "type": "integer" },
+        "vagas2TenQoe": { "type": "integer" },
+        "vagasSubten": { "type": "integer" },
+        "vagas1Sgt": { "type": "integer" },
+        "vagas2Sgt": { "type": "integer" },
+        "vagas3Sgt": { "type": "integer" },
+        "vagasCb": { "type": "integer" },
+        "vagasSd": { "type": "integer" },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "vagasCel",
+        "vagasTenCel",
+        "vagasMaj",
+        "vagasCap",
+        "vagas1Ten",
+        "vagas2Ten",
+        "vagasSubten",
+        "vagas1Sgt",
+        "vagas2Sgt",
+        "vagas3Sgt",
+        "vagasCb",
+        "vagasSd",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -498,6 +575,10 @@
     "/extras_registros/{registroId}": {
       "schema": { "$ref": "#/entities/ExtrasRegistro" },
       "description": "Cache persistente dos registros de serviços extras do usuário."
+    },
+    "/classificacao_quadros/{quadroId}": {
+      "schema": { "$ref": "#/entities/ClassificacaoQuadro" },
+      "description": "Configuração de vagas previstas por patente/graduação pertencente ao usuário."
     }
   }
 }

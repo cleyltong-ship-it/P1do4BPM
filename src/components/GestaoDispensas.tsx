@@ -25,6 +25,7 @@ import { motion, AnimatePresence } from 'motion/react';
 import { DispensaMedicaLTS, EfetivoMilitar, TipoAfastamentoSaude } from '../types';
 import { UploadDispensaModal } from './UploadDispensaModal';
 import { ManualDispensaModal } from './ManualDispensaModal';
+import { generateRelatorioDispensasPdf } from '../services/pdfReportService';
 
 interface GestaoDispensasProps {
   dispensas: DispensaMedicaLTS[];
@@ -47,6 +48,7 @@ export const GestaoDispensas: React.FC<GestaoDispensasProps> = ({
   const [isUploadModalOpen, setIsUploadModalOpen] = useState(false);
   const [isManualModalOpen, setIsManualModalOpen] = useState(false);
   const [editingItem, setEditingItem] = useState<DispensaMedicaLTS | null>(null);
+  const [isGeneratingPdf, setIsGeneratingPdf] = useState(false);
 
   const today = new Date();
   const todayStr = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
@@ -184,6 +186,23 @@ export const GestaoDispensas: React.FC<GestaoDispensasProps> = ({
           >
             <Plus size={15} />
             <span>Cadastrar Manualmente</span>
+          </button>
+
+          <button
+            type="button"
+            disabled={isGeneratingPdf}
+            onClick={async () => {
+              setIsGeneratingPdf(true);
+              try {
+                await generateRelatorioDispensasPdf(filteredDispensas, metrics);
+              } finally {
+                setIsGeneratingPdf(false);
+              }
+            }}
+            className="flex items-center gap-1.5 px-4 py-2 bg-white border border-slate-200 hover:bg-slate-50 disabled:opacity-60 text-[#0F2447] font-semibold rounded-xl text-xs transition-colors shadow-2xs cursor-pointer"
+          >
+            <Download size={15} />
+            <span>{isGeneratingPdf ? 'Gerando PDF...' : 'Gerar Relatório (PDF)'}</span>
           </button>
         </div>
       </div>

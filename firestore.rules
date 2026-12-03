@@ -42,8 +42,29 @@ service cloud.firestore {
       ];
     }
 
+    function isValidClassificacaoPosto(val) {
+      return val is string && val in [
+        'Cel QOEM', 'Cel QOE',
+        'Ten-Cel QOEM', 'Ten-Cel QOE',
+        'Maj QOEM', 'Maj QOE',
+        'Cap QOEM', 'Cap QOE',
+        '1º Ten QOEM', '1º Ten QOE',
+        '2º Ten QOEM', '2º Ten QOE',
+        'Cel', 'Ten-Cel', 'Maj', 'Cap', '1º Ten', '2º Ten',
+        'Subten', '1º Sgt', '2º Sgt', '3º Sgt', 'Cb', 'Sd'
+      ];
+    }
+
     function isValidOficialPosto(val) {
       return val is string && val in ['Cel', 'Ten-Cel', 'Maj', 'Cap', '1º Ten', '2º Ten'];
+    }
+
+    function isValidVagaCount(val) {
+      return val is int && val >= 0 && val <= 2000;
+    }
+
+    function isOptionalVagaCount(data, key) {
+      return !(key in data) || isValidVagaCount(data[key]);
     }
 
     function isOptionalBoundedString(data, key, maxLen) {
@@ -76,14 +97,17 @@ service cloud.firestore {
           'dataAdmissao', 'escalaTipo', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'ownerId', 'matricula', 'postoGraduacao', 'nomeGuerra',
-          'nomeCompleto', 'situacao', 'localEscala', 'funcao',
-          'contato', 'dataAdmissao', 'escalaTipo', 'grupoEscala',
-          'observacao', 'dataRetorno', 'createdAt', 'updatedAt'
+          'ownerId', 'matricula', 'postoGraduacao', 'quadroOficial',
+          'classificacaoPosto', 'classificacaoFuncao', 'nomeGuerra', 'nomeCompleto', 'situacao',
+          'localEscala', 'funcao', 'contato', 'dataAdmissao', 'escalaTipo',
+          'grupoEscala', 'observacao', 'dataRetorno', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.ownerId)
         && isRequiredBoundedString(data, 'matricula', 1, 32)
         && isValidPostoGraduacao(data.postoGraduacao)
+        && (!('quadroOficial' in data) || (data.quadroOficial is string && data.quadroOficial in ['QOEM', 'QOE']))
+        && (!('classificacaoPosto' in data) || isValidClassificacaoPosto(data.classificacaoPosto))
+        && isOptionalBoundedString(data, 'classificacaoFuncao', 120)
         && isRequiredBoundedString(data, 'nomeGuerra', 1, 80)
         && isRequiredBoundedString(data, 'nomeCompleto', 1, 160)
         && isRequiredBoundedString(data, 'situacao', 1, 80)
@@ -221,6 +245,43 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidClassificacaoQuadro(data) {
+      return data.keys().hasAll([
+          'ownerId', 'vagasCel', 'vagasTenCel', 'vagasMaj', 'vagasCap',
+          'vagas1Ten', 'vagas2Ten', 'vagasSubten', 'vagas1Sgt',
+          'vagas2Sgt', 'vagas3Sgt', 'vagasCb', 'vagasSd',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'vagasCel', 'vagasCelQoe', 'vagasTenCel', 'vagasTenCelQoe',
+          'vagasMaj', 'vagasMajQoe', 'vagasCap', 'vagasCapQoe',
+          'vagas1Ten', 'vagas1TenQoe', 'vagas2Ten', 'vagas2TenQoe',
+          'vagasSubten', 'vagas1Sgt', 'vagas2Sgt', 'vagas3Sgt',
+          'vagasCb', 'vagasSd', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && isValidVagaCount(data.vagasCel)
+        && isOptionalVagaCount(data, 'vagasCelQoe')
+        && isValidVagaCount(data.vagasTenCel)
+        && isOptionalVagaCount(data, 'vagasTenCelQoe')
+        && isValidVagaCount(data.vagasMaj)
+        && isOptionalVagaCount(data, 'vagasMajQoe')
+        && isValidVagaCount(data.vagasCap)
+        && isOptionalVagaCount(data, 'vagasCapQoe')
+        && isValidVagaCount(data.vagas1Ten)
+        && isOptionalVagaCount(data, 'vagas1TenQoe')
+        && isValidVagaCount(data.vagas2Ten)
+        && isOptionalVagaCount(data, 'vagas2TenQoe')
+        && isValidVagaCount(data.vagasSubten)
+        && isValidVagaCount(data.vagas1Sgt)
+        && isValidVagaCount(data.vagas2Sgt)
+        && isValidVagaCount(data.vagas3Sgt)
+        && isValidVagaCount(data.vagasCb)
+        && isValidVagaCount(data.vagasSd)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     // =========================================================================
     // Collection Match Rules
     // =========================================================================
@@ -265,9 +326,10 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && (
           incoming().diff(existing()).affectedKeys().hasOnly([
-            'matricula', 'postoGraduacao', 'nomeGuerra', 'nomeCompleto',
-            'situacao', 'localEscala', 'funcao', 'contato', 'dataAdmissao',
-            'escalaTipo', 'grupoEscala', 'observacao', 'dataRetorno', 'updatedAt'
+            'matricula', 'postoGraduacao', 'quadroOficial', 'classificacaoPosto',
+            'classificacaoFuncao', 'nomeGuerra', 'nomeCompleto', 'situacao',
+            'localEscala', 'funcao', 'contato', 'dataAdmissao', 'escalaTipo',
+            'grupoEscala', 'observacao', 'dataRetorno', 'updatedAt'
           ])
         );
       allow delete: if isValidId(militarId) && isOwner(existing().ownerId);
@@ -415,6 +477,34 @@ service cloud.firestore {
           'name', 'lastServiceIso', 'historyEntries', 'futureEntries', 'updatedAt'
         ]);
       allow delete: if isValidId(registroId) && isOwner(existing().ownerId);
+    }
+
+    // Quadro de Vagas Previstas por Classificação (QOEM, QOE e Praças)
+    match /classificacao_quadros/{quadroId} {
+      allow get: if isValidId(quadroId) && isOwner(existing().ownerId);
+      allow list: if isVerifiedUser() && existing().ownerId == request.auth.uid;
+      allow create: if isVerifiedUser()
+        && isValidId(quadroId)
+        && isValidClassificacaoQuadro(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/users/$(incoming().ownerId));
+      allow update: if isVerifiedUser()
+        && isValidId(quadroId)
+        && isValidClassificacaoQuadro(incoming())
+        && existing().ownerId == request.auth.uid
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'vagasCel', 'vagasCelQoe', 'vagasTenCel', 'vagasTenCelQoe',
+          'vagasMaj', 'vagasMajQoe', 'vagasCap', 'vagasCapQoe',
+          'vagas1Ten', 'vagas1TenQoe', 'vagas2Ten', 'vagas2TenQoe',
+          'vagasSubten', 'vagas1Sgt', 'vagas2Sgt', 'vagas3Sgt',
+          'vagasCb', 'vagasSd', 'updatedAt'
+        ]);
+      allow delete: if isValidId(quadroId) && isOwner(existing().ownerId);
     }
   }
 }

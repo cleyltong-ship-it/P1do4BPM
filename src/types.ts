@@ -26,10 +26,37 @@ export type SituacaoOperacional = string;
 
 export type EscalaTipo = 'SOLO' | 'FT' | '24H' | 'ADMIN' | 'EXPEDIENTE';
 
+export type QuadroOficial = 'QOEM' | 'QOE';
+
+export type ClassificacaoKey =
+  | 'Cel QOEM'
+  | 'Cel QOE'
+  | 'Ten-Cel QOEM'
+  | 'Ten-Cel QOE'
+  | 'Maj QOEM'
+  | 'Maj QOE'
+  | 'Cap QOEM'
+  | 'Cap QOE'
+  | '1º Ten QOEM'
+  | '1º Ten QOE'
+  | '2º Ten QOEM'
+  | '2º Ten QOE'
+  | 'Subten'
+  | '1º Sgt'
+  | '2º Sgt'
+  | '3º Sgt'
+  | 'Cb'
+  | 'Sd';
+
+export type QuadroVagasClassificacao = Record<ClassificacaoKey, number>;
+
 export interface EfetivoMilitar {
   id: string;
   matricula: string;
   postoGraduacao: PostoGraduacao;
+  quadroOficial?: QuadroOficial; // QOEM ou QOE para oficiais
+  classificacaoPosto?: ClassificacaoKey | PostoGraduacao; // Reclassificação manual para outra vaga/classificação
+  classificacaoFuncao?: string; // Função específica ocupada no quadro (ex: Coordenador da P1)
   nomeGuerra: string;
   nomeCompleto: string;
   situacao: string; // Local na escala (ex: 'RP 01', 'Guarda do Quartel') ou ('À Disposição', 'LTS', 'Férias')

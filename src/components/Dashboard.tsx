@@ -7,15 +7,30 @@ import {
   Upload,
   Plus,
   TrendingUp,
+  FileDown,
+  LayoutDashboard,
 } from 'lucide-react';
-import { EfetivoMilitar, DashboardMetrics, PrevisaoFerias, DispensaMedicaLTS } from '../types';
+import {
+  EfetivoMilitar,
+  DashboardMetrics,
+  PrevisaoFerias,
+  DispensaMedicaLTS,
+  SupervisorOficial,
+  SoldierService,
+  QuadroVagasClassificacao,
+} from '../types';
 import { MESES_DO_ANO } from '../services/feriasFileParser';
+import { DEFAULT_QUADRO_VAGAS } from '../services/firestoreSyncService';
+import { generateRelatorioGeralPdf } from '../services/pdfReportService';
 
 interface DashboardProps {
   metrics: DashboardMetrics;
   efetivo: EfetivoMilitar[];
   ferias?: PrevisaoFerias[];
   dispensas?: DispensaMedicaLTS[];
+  supervisores?: SupervisorOficial[];
+  extras?: SoldierService[];
+  quadroVagas?: QuadroVagasClassificacao;
   onNavigateToExtras: () => void;
   onNavigateToEfetivo: () => void;
   onNavigateToFerias: () => void;
@@ -30,6 +45,9 @@ export const Dashboard: React.FC<DashboardProps> = ({
   efetivo,
   ferias = [],
   dispensas = [],
+  supervisores = [],
+  extras = [],
+  quadroVagas = DEFAULT_QUADRO_VAGAS,
   onNavigateToEfetivo,
   onNavigateToFerias,
   onNavigateToDispensas,
@@ -37,6 +55,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
   onOpenImportModal,
 }) => {
   const [hoveredSlice, setHoveredSlice] = useState<string | null>(null);
+  const [isGeneratingPdf, setIsGeneratingPdf] = useState(false);
 
   const currentMonthIndex = new Date().getMonth();
   const currentMonthName = MESES_DO_ANO[currentMonthIndex];
@@ -128,9 +147,8 @@ export const Dashboard: React.FC<DashboardProps> = ({
     };
   }, [ferias, dispensas, efetivo, currentMonthIndex, currentMonthName, currentYear, metrics.feriasCount]);
 
-  // Dados para o gráfico de rosca: Atividade Fim, Atividade Meio, Em Férias, Em Transição
+  // Dados para o gráfico de rosca: Atividade Fim, Atividade Meio, Em Férias
   const distributionData = useMemo(() => {
-    const emTransicao = Math.max(0, metrics.afastados - metrics.feriasCount);
     return [
       {
         key: 'fim',
@@ -149,12 +167,6 @@ export const Dashboard: React.FC<DashboardProps> = ({
         label: 'Em Férias',
         value: metrics.feriasCount,
         color: '#F59E0B',
-      },
-      {
-        key: 'transicao',
-        label: 'Em Transição',
-        value: emTransicao,
-        color: '#94A3B8',
       },
     ];
   }, [metrics]);
@@ -194,8 +206,53 @@ export const Dashboard: React.FC<DashboardProps> = ({
 
   const hoveredItem = distributionData.find((d) => d.key === hoveredSlice);
 
+  const handleGenerateGeneralPdf = async () => {
+    setIsGeneratingPdf(true);
+    try {
+      await generateRelatorioGeralPdf({
+        metrics,
+        efetivo,
+        ferias,
+        dispensas,
+        supervisores,
+        extras,
+        quadroVagas,
+        afastadosBreakdown,
+      });
+    } finally {
+      setIsGeneratingPdf(false);
+    }
+  };
+
   return (
     <div className="space-y-4">
+      {/* Cabeçalho da Visão Geral com Gerar Relatório Geral (PDF) */}
+      <div className="bg-white rounded-2xl border border-slate-200/80 shadow-xs px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="flex items-center gap-3.5">
+          <div className="w-10 h-10 rounded-xl bg-[#0F2447] text-white flex items-center justify-center shrink-0">
+            <LayoutDashboard size={19} />
+          </div>
+          <div>
+            <h2 className="text-base sm:text-lg font-bold text-slate-900">
+              Visão Geral Operacional — 4º BPM
+            </h2>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Indicadores consolidados do efetivo, distribuição operacional, afastamentos e escalas do batalhão.
+            </p>
+          </div>
+        </div>
+
+        <button
+          type="button"
+          disabled={isGeneratingPdf}
+          onClick={handleGenerateGeneralPdf}
+          className="h-9 px-4 rounded-xl bg-[#0F2447] hover:bg-[#173363] disabled:opacity-60 text-white text-xs font-semibold flex items-center justify-center gap-2 shadow-2xs transition-colors cursor-pointer shrink-0"
+        >
+          <FileDown size={15} />
+          <span>{isGeneratingPdf ? 'Gerando PDF...' : 'Gerar Relatório Geral'}</span>
+        </button>
+      </div>
+
       {/* Linha Superior (Desktop: 2x2 KPIs à esquerda + Gráfico de Rosca à direita) */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
         {/* Grade 2x2 de KPIs */}

@@ -44,6 +44,7 @@ import {
   fsSyncExtrasRegistros,
 } from '../services/firestoreSyncService';
 import { uploadFileToFirebaseStorage } from '../services/firebaseStorageService';
+import { generateRelatorioExtrasPdf } from '../services/pdfReportService';
 import { GoogleSheetsConfigModal } from './GoogleSheetsConfigModal';
 import { AtribuirExtraFuturoModal } from './AtribuirExtraFuturoModal';
 
@@ -696,46 +697,47 @@ export const GestaoServicosExtras: React.FC<GestaoServicosExtrasProps> = ({
     return `há ${days} dias`;
   };
 
-  const exportToPDF = () => {
+  const exportToPDF = async () => {
     let tableData = [];
     
     if (activeTab === 'ranking') tableData = rankingData;
     else if (activeTab === 'data') tableData = [...filteredData].sort((a,b) => a.name.localeCompare(b.name));
     else if (activeTab === 'organizador') {
       const selectedList = getSelectedSoldiersOrdered();
-      if (selectedList.length === 0) return;
+      if (selectedList.length > 0) {
+        const doc = new jsPDF();
+        doc.setFontSize(18);
+        doc.text('Relatorio de Escala Extra - Selecao Organizada', 14, 22);
+        doc.setFontSize(10);
+        doc.setTextColor(100);
+        doc.text(`Gerado em: ${new Date().toLocaleString('pt-BR')}`, 14, 30);
+        doc.text(`Total de Militares Selecionados: ${selectedList.length}`, 14, 35);
 
-      const doc = new jsPDF();
-      doc.setFontSize(18);
-      doc.text('Relatorio de Escala Extra - Selecao Organizada', 14, 22);
-      doc.setFontSize(10);
-      doc.setTextColor(100);
-      doc.text(`Gerado em: ${new Date().toLocaleString('pt-BR')}`, 14, 30);
-      doc.text(`Total de Militares Selecionados: ${selectedList.length}`, 14, 35);
+        const rows = selectedList.map((s, index) => {
+          const futureStr = s.futureExtras && s.futureExtras.length > 0 
+            ? s.futureExtras.map(f => f.original).join(', ') 
+            : 'Nenhum';
+          return [
+            index + 1,
+            s.name,
+            formatDate(s.lastService),
+            getTimeAgo(s.lastService),
+            futureStr
+          ];
+        });
 
-      const rows = selectedList.map((s, index) => {
-        const futureStr = s.futureExtras && s.futureExtras.length > 0 
-          ? s.futureExtras.map(f => f.original).join(', ') 
-          : 'Nenhum';
-        return [
-          index + 1,
-          s.name,
-          formatDate(s.lastService),
-          getTimeAgo(s.lastService),
-          futureStr
-        ];
-      });
+        autoTable(doc, {
+          startY: 45,
+          head: [['Ordem', 'Militar', 'Ultimo Servico Extra', 'Tempo Decorrido', 'Extra Agendado']],
+          body: rows,
+          theme: 'striped',
+          headStyles: { fillColor: [217, 119, 6], textColor: [255, 255, 255], fontStyle: 'bold' },
+        });
 
-      autoTable(doc, {
-        startY: 45,
-        head: [['Ordem', 'Militar', 'Ultimo Servico Extra', 'Tempo Decorrido', 'Extra Agendado']],
-        body: rows,
-        theme: 'striped',
-        headStyles: { fillColor: [217, 119, 6], textColor: [255, 255, 255], fontStyle: 'bold' },
-      });
-
-      doc.save(`Fila_Extras_Militar.pdf`);
-      return;
+        doc.save(`Fila_Extras_Militar.pdf`);
+        return;
+      }
+      tableData = rankingData;
     }
     else if (activeTab === 'pdf' && pdfData) {
       const available = getAvailableSoldiers();
@@ -757,32 +759,13 @@ export const GestaoServicosExtras: React.FC<GestaoServicosExtrasProps> = ({
       return;
     }
 
+    if (tableData.length === 0) tableData = rankingData;
     if (tableData.length === 0 && !pdfData) return;
 
-    const doc = new jsPDF();
-    doc.setFontSize(18);
-    doc.text('Relatório de Escala Extra Militar', 14, 22);
-    doc.setFontSize(10);
-    doc.setTextColor(100);
-    doc.text(`Documento: ${fileName || 'Escala Gerada'}`, 14, 30);
-    doc.text(`Gerado em: ${new Date().toLocaleString('pt-BR')}`, 14, 35);
-
-    const rows = tableData.map((s, index) => [
-      index + 1,
-      s.name,
-      formatDate(s.lastService),
-      getTimeAgo(s.lastService)
-    ]);
-
-    autoTable(doc, {
-      startY: 45,
-      head: [['Posto', 'Militar', 'Último Serviço', 'Antiguidade']],
-      body: rows,
-      theme: 'striped',
-      headStyles: { fillColor: [24, 42, 24], textColor: [255, 255, 255], fontStyle: 'bold' },
-    });
-
-    doc.save(`Relatorio_Escala.pdf`);
+    await generateRelatorioExtrasPdf(
+      tableData,
+      `Visão: ${activeTab === 'ranking' ? 'Ranking de Antiguidade' : 'Lista Completa'} • Documento: ${fileName || 'Escala Geral'} • Total: ${tableData.length} militares`
+    );
   };
 
   const getAvailableSoldiers = () => {
@@ -958,15 +941,16 @@ export const GestaoServicosExtras: React.FC<GestaoServicosExtrasProps> = ({
             <input type="file" className="hidden" accept=".xlsx, .xls" onChange={handleFileUpload} />
           </label>
 
-          {(data.length > 0 || pdfData) && (
-            <button 
-              onClick={exportToPDF}
-              className="flex items-center gap-1.5 px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-semibold transition-colors cursor-pointer"
-            >
-              <FileDown size={14} />
-              PDF
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={exportToPDF}
+            disabled={data.length === 0 && !pdfData}
+            title="Gerar relatório isolado de Serviços Extras em PDF"
+            className="flex items-center gap-1.5 px-3.5 py-2 bg-[#0F2447] hover:bg-[#173363] disabled:opacity-40 text-white rounded-xl text-xs font-semibold shadow-2xs transition-colors cursor-pointer"
+          >
+            <FileDown size={14} />
+            Gerar Relatório (PDF)
+          </button>
         </div>
       </div>
 

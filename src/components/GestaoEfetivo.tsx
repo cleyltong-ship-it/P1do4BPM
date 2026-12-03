@@ -20,8 +20,13 @@ import {
   FileDown,
   FileText
 } from 'lucide-react';
-import { EfetivoMilitar, SituacaoOperacional, PostoGraduacao, EscalaTipo } from '../types';
+import { EfetivoMilitar, SituacaoOperacional, PostoGraduacao, EscalaTipo, QuadroOficial } from '../types';
 import { downloadModeloExcelEfetivo } from '../services/excelEfetivoParser';
+import {
+  getClassificacaoAutomatica,
+  normalizeClassificacaoKey,
+} from '../services/firestoreSyncService';
+import { generateRelatorioEfetivoPdf } from '../services/pdfReportService';
 
 interface GestaoEfetivoProps {
   efetivo: EfetivoMilitar[];
@@ -39,6 +44,10 @@ interface GestaoEfetivoProps {
 const POSTOS_LIST: PostoGraduacao[] = [
   'Cel', 'Ten-Cel', 'Maj', 'Cap', '1º Ten', '2º Ten', 'Subten', '1º Sgt', '2º Sgt', '3º Sgt', 'Cb', 'Sd'
 ];
+
+const POSTOS_OFICIAIS_SET = new Set<PostoGraduacao>([
+  'Cel', 'Ten-Cel', 'Maj', 'Cap', '1º Ten', '2º Ten'
+]);
 
 export const POSTOS_ESCALA_BATALHAO: string[] = [
   'Comandante',
@@ -86,6 +95,7 @@ export const GestaoEfetivo: React.FC<GestaoEfetivoProps> = ({
   const [filterSituacao, setFilterSituacao] = useState<string>('TODAS');
   const [isClearModalOpen, setIsClearModalOpen] = useState(false);
   const [clearFeriasChecked, setClearFeriasChecked] = useState(true);
+  const [isGeneratingPdf, setIsGeneratingPdf] = useState(false);
 
   // Edit Modal State
   const [editingMilitar, setEditingMilitar] = useState<EfetivoMilitar | null>(null);
@@ -93,6 +103,7 @@ export const GestaoEfetivo: React.FC<GestaoEfetivoProps> = ({
   // Add Form State
   const [newMatricula, setNewMatricula] = useState('');
   const [newPosto, setNewPosto] = useState<PostoGraduacao>('Sd');
+  const [newQuadroOficial, setNewQuadroOficial] = useState<QuadroOficial>('QOEM');
   const [newNomeGuerra, setNewNomeGuerra] = useState('');
   const [newNomeCompleto, setNewNomeCompleto] = useState('');
   const [newSituacao, setNewSituacao] = useState<string>('À Disposição');
@@ -142,6 +153,7 @@ export const GestaoEfetivo: React.FC<GestaoEfetivoProps> = ({
     onAddMilitar({
       matricula: newMatricula.trim() || `${Math.floor(10000 + Math.random() * 90000)}-${Math.floor(Math.random() * 9)}`,
       postoGraduacao: newPosto,
+      ...(POSTOS_OFICIAIS_SET.has(newPosto) ? { quadroOficial: newQuadroOficial } : {}),
       nomeGuerra: newNomeGuerra.trim(),
       nomeCompleto: newNomeCompleto.trim(),
       situacao: newSituacao,
@@ -164,7 +176,22 @@ export const GestaoEfetivo: React.FC<GestaoEfetivoProps> = ({
     e.preventDefault();
     if (!editingMilitar) return;
 
-    onUpdateMilitar(editingMilitar.id, editingMilitar);
+    const isOficial = POSTOS_OFICIAIS_SET.has(editingMilitar.postoGraduacao);
+    const nextQuadro = isOficial ? editingMilitar.quadroOficial || 'QOEM' : undefined;
+    const autoKey = getClassificacaoAutomatica(editingMilitar.postoGraduacao, nextQuadro);
+    const normalizedClassif = normalizeClassificacaoKey(
+      editingMilitar.classificacaoPosto,
+      nextQuadro
+    );
+
+    const cleanedUpdates: Partial<EfetivoMilitar> = {
+      ...editingMilitar,
+      quadroOficial: nextQuadro,
+      classificacaoPosto:
+        normalizedClassif && normalizedClassif !== autoKey ? normalizedClassif : undefined,
+    };
+
+    onUpdateMilitar(editingMilitar.id, cleanedUpdates);
     setEditingMilitar(null);
   };
 
@@ -181,6 +208,27 @@ export const GestaoEfetivo: React.FC<GestaoEfetivoProps> = ({
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
+  };
+
+  const handleGeneratePdf = async () => {
+    setIsGeneratingPdf(true);
+    try {
+      const label =
+        filterSituacao === 'TODAS'
+          ? 'Todas as situações'
+          : filterSituacao === 'ESCALADOS'
+          ? 'Em Escala (Postos)'
+          : filterSituacao === 'NAO_ESCALADOS'
+          ? 'Não Escalados'
+          : filterSituacao;
+      await generateRelatorioEfetivoPdf(
+        filteredEfetivo,
+        efetivo.length,
+        searchTerm.trim() ? `${label} | Busca: "${searchTerm.trim()}"` : label
+      );
+    } finally {
+      setIsGeneratingPdf(false);
+    }
   };
 
   return (
@@ -247,6 +295,15 @@ export const GestaoEfetivo: React.FC<GestaoEfetivoProps> = ({
           >
             <Download size={14} />
             Exportar CSV
+          </button>
+          <button
+            type="button"
+            disabled={isGeneratingPdf}
+            onClick={handleGeneratePdf}
+            className="flex items-center gap-1.5 px-3.5 py-2 bg-[#0F2447] hover:bg-[#173363] disabled:opacity-60 text-white rounded-xl text-xs font-semibold shadow-2xs transition-colors cursor-pointer"
+          >
+            <FileDown size={14} />
+            {isGeneratingPdf ? 'Gerando PDF...' : 'Gerar Relatório (PDF)'}
           </button>
           <button
             onClick={() => {
@@ -346,6 +403,19 @@ export const GestaoEfetivo: React.FC<GestaoEfetivoProps> = ({
                     <h3 className="font-bold text-ink text-sm sm:text-base uppercase tracking-tight">
                       {militar.postoGraduacao} {militar.nomeGuerra}
                     </h3>
+                    {POSTOS_OFICIAIS_SET.has(militar.postoGraduacao) && (
+                      <span
+                        className={`text-[10px] font-bold px-2 py-0.5 rounded-md border ${
+                          militar.quadroOficial === 'QOE'
+                            ? 'bg-teal-50 text-teal-800 border-teal-200'
+                            : militar.quadroOficial === 'QOEM'
+                            ? 'bg-indigo-50 text-indigo-800 border-indigo-200'
+                            : 'bg-slate-100 text-slate-500 border-slate-200'
+                        }`}
+                      >
+                        {militar.quadroOficial || 'QOEM/QOE'}
+                      </span>
+                    )}
                     <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 font-semibold">
                       Matr: {militar.matricula}
                     </span>
@@ -584,6 +654,32 @@ export const GestaoEfetivo: React.FC<GestaoEfetivoProps> = ({
                 </div>
               </div>
 
+              {POSTOS_OFICIAIS_SET.has(newPosto) && (
+                <div>
+                  <label className="font-bold text-ink/70 block mb-1">
+                    Quadro do Oficial (QOEM / QOE)
+                  </label>
+                  <div className="grid grid-cols-2 gap-2">
+                    {(['QOEM', 'QOE'] as QuadroOficial[]).map((q) => (
+                      <button
+                        key={q}
+                        type="button"
+                        onClick={() => setNewQuadroOficial(q)}
+                        className={`py-2 px-3 rounded-lg border text-xs font-bold transition-colors cursor-pointer ${
+                          newQuadroOficial === q
+                            ? q === 'QOEM'
+                              ? 'bg-indigo-600 text-white border-indigo-600'
+                              : 'bg-teal-600 text-white border-teal-600'
+                            : 'bg-slate-50 text-slate-700 border-line hover:bg-slate-100'
+                        }`}
+                      >
+                        {q === 'QOEM' ? 'QOEM (Estado-Maior)' : 'QOE (Especialistas)'}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
               <div>
                 <label className="font-bold text-ink/70 block mb-1">Nome de Guerra (como chamado na tropa)</label>
                 <input
@@ -731,7 +827,17 @@ export const GestaoEfetivo: React.FC<GestaoEfetivoProps> = ({
                   <label className="font-bold text-ink/70 block mb-1">Posto / Graduação</label>
                   <select
                     value={editingMilitar.postoGraduacao}
-                    onChange={(e) => setEditingMilitar({ ...editingMilitar, postoGraduacao: e.target.value as PostoGraduacao })}
+                    onChange={(e) => {
+                      const nextPosto = e.target.value as PostoGraduacao;
+                      const isNextOficial = POSTOS_OFICIAIS_SET.has(nextPosto);
+                      setEditingMilitar({
+                        ...editingMilitar,
+                        postoGraduacao: nextPosto,
+                        quadroOficial: isNextOficial
+                          ? editingMilitar.quadroOficial || 'QOEM'
+                          : undefined,
+                      });
+                    }}
                     className="w-full p-2 bg-slate-50 border border-line rounded-lg"
                   >
                     {POSTOS_LIST.map(p => (
@@ -750,6 +856,34 @@ export const GestaoEfetivo: React.FC<GestaoEfetivoProps> = ({
                   />
                 </div>
               </div>
+
+              {POSTOS_OFICIAIS_SET.has(editingMilitar.postoGraduacao) && (
+                <div>
+                  <label className="font-bold text-ink/70 block mb-1">
+                    Quadro do Oficial (QOEM / QOE)
+                  </label>
+                  <div className="grid grid-cols-2 gap-2">
+                    {(['QOEM', 'QOE'] as QuadroOficial[]).map((q) => (
+                      <button
+                        key={q}
+                        type="button"
+                        onClick={() =>
+                          setEditingMilitar({ ...editingMilitar, quadroOficial: q })
+                        }
+                        className={`py-2 px-3 rounded-lg border text-xs font-bold transition-colors cursor-pointer ${
+                          editingMilitar.quadroOficial === q
+                            ? q === 'QOEM'
+                              ? 'bg-indigo-600 text-white border-indigo-600'
+                              : 'bg-teal-600 text-white border-teal-600'
+                            : 'bg-slate-50 text-slate-700 border-line hover:bg-slate-100'
+                        }`}
+                      >
+                        {q === 'QOEM' ? 'QOEM (Estado-Maior)' : 'QOE (Especialistas)'}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
 
               <div>
                 <label className="font-bold text-ink/70 block mb-1">Nome de Guerra</label>

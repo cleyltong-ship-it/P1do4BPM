@@ -16,12 +16,15 @@ import {
 } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType, User } from '../firebase';
 import {
+  ClassificacaoKey,
   DispensaMedicaLTS,
   EfetivoMilitar,
   EscalaTipo,
   OperacaoSupervisor,
   PostoGraduacao,
   PrevisaoFerias,
+  QuadroOficial,
+  QuadroVagasClassificacao,
   SoldierService,
   SupervisorOficial,
 } from '../types';
@@ -51,6 +54,83 @@ const VALID_OFICIAL_POSTOS: PostoGraduacao[] = [
 ];
 
 const VALID_ESCALA_TIPOS: EscalaTipo[] = ['SOLO', 'FT', '24H', 'ADMIN', 'EXPEDIENTE'];
+
+export const VALID_CLASSIFICACOES: ClassificacaoKey[] = [
+  'Cel QOEM',
+  'Cel QOE',
+  'Ten-Cel QOEM',
+  'Ten-Cel QOE',
+  'Maj QOEM',
+  'Maj QOE',
+  'Cap QOEM',
+  'Cap QOE',
+  '1º Ten QOEM',
+  '1º Ten QOE',
+  '2º Ten QOEM',
+  '2º Ten QOE',
+  'Subten',
+  '1º Sgt',
+  '2º Sgt',
+  '3º Sgt',
+  'Cb',
+  'Sd',
+];
+
+export const OFICIAL_FUNCOES_POR_CLASSIFICACAO: Partial<Record<ClassificacaoKey, string[]>> = {
+  'Ten-Cel QOEM': ['Comandante do 4º BPM'],
+  'Maj QOEM': ['Subcomandante do 4º BPM'],
+  'Cap QOEM': ['Coordenador da P1', 'Coordenador da P2', 'Coordenador da P3'],
+  'Cap QOE': ['Coordenador da P4'],
+  '1º Ten QOEM': [
+    'Supervisor da Secretaria',
+    'Comandante do 1º Pelotão da 1ª Companhia',
+    'Comandante do 1º Pelotão da 2ª Companhia',
+    'Comandante do 1º Pelotão da 3ª Companhia',
+  ],
+  '2º Ten QOEM': [
+    'Comandante do 2º Pelotão da 1ª Companhia',
+    'Comandante do 3º Pelotão da 1ª Companhia',
+    'Comandante do 2º Pelotão da 2ª Companhia',
+    'Comandante do 3º Pelotão da 2ª Companhia',
+    'Comandante do 2º Pelotão da 3ª Companhia',
+    'Comandante do 3º Pelotão da 3ª Companhia',
+  ],
+  '2º Ten QOE': [
+    'Supervisor da Seção de Motomecanização',
+    'Supervisor da Seção de Material Bélico',
+  ],
+};
+
+export function isOficialPostoGraduacao(posto: PostoGraduacao): boolean {
+  return VALID_OFICIAL_POSTOS.includes(posto);
+}
+
+export function getClassificacaoAutomatica(
+  posto: PostoGraduacao,
+  quadroOficial?: QuadroOficial
+): ClassificacaoKey {
+  if (VALID_OFICIAL_POSTOS.includes(posto)) {
+    const quadro: QuadroOficial = quadroOficial === 'QOE' ? 'QOE' : 'QOEM';
+    return `${posto} ${quadro}` as ClassificacaoKey;
+  }
+  return posto as ClassificacaoKey;
+}
+
+export function normalizeClassificacaoKey(
+  val: string | undefined | null,
+  fallbackQuadro?: QuadroOficial
+): ClassificacaoKey | undefined {
+  if (!val) return undefined;
+  const trimmed = val.trim();
+  if (VALID_CLASSIFICACOES.includes(trimmed as ClassificacaoKey)) {
+    return trimmed as ClassificacaoKey;
+  }
+  if (VALID_OFICIAL_POSTOS.includes(trimmed as PostoGraduacao)) {
+    const quadro: QuadroOficial = fallbackQuadro === 'QOE' ? 'QOE' : 'QOEM';
+    return `${trimmed} ${quadro}` as ClassificacaoKey;
+  }
+  return undefined;
+}
 
 export function sanitizeDocId(rawId: string, prefix = 'DOC'): string {
   const cleaned = (rawId || '')
@@ -177,6 +257,18 @@ function buildEfetivoPayload(
     updatedAt: serverTimestamp(),
   };
 
+  if (m.quadroOficial === 'QOEM' || m.quadroOficial === 'QOE') {
+    payload.quadroOficial = m.quadroOficial;
+  }
+  const normalizedPosto = normalizePosto(m.postoGraduacao);
+  const autoKey = getClassificacaoAutomatica(normalizedPosto, m.quadroOficial);
+  const normalizedClassif = normalizeClassificacaoKey(m.classificacaoPosto, m.quadroOficial);
+  if (normalizedClassif && normalizedClassif !== autoKey) {
+    payload.classificacaoPosto = normalizedClassif;
+  }
+  if (m.classificacaoFuncao?.trim()) {
+    payload.classificacaoFuncao = clampStr(m.classificacaoFuncao, 120);
+  }
   if (m.localEscala?.trim()) payload.localEscala = clampStr(m.localEscala, 80);
   if (m.grupoEscala?.trim()) payload.grupoEscala = clampStr(m.grupoEscala, 40);
   if (m.observacao?.trim()) payload.observacao = clampStr(m.observacao, 500);
@@ -310,10 +402,22 @@ export function subscribeEfetivo(
     (snapshot) => {
       const items: EfetivoMilitar[] = snapshot.docs.map((d) => {
         const raw = d.data();
+        const posto = normalizePosto(raw.postoGraduacao);
+        const quadro =
+          raw.quadroOficial === 'QOEM' || raw.quadroOficial === 'QOE'
+            ? (raw.quadroOficial as QuadroOficial)
+            : undefined;
+        const normalizedClassif = normalizeClassificacaoKey(raw.classificacaoPosto, quadro);
+        const autoKey = getClassificacaoAutomatica(posto, quadro);
+
         return {
           id: d.id,
           matricula: raw.matricula || '',
-          postoGraduacao: normalizePosto(raw.postoGraduacao),
+          postoGraduacao: posto,
+          quadroOficial: quadro,
+          classificacaoPosto:
+            normalizedClassif && normalizedClassif !== autoKey ? normalizedClassif : undefined,
+          classificacaoFuncao: raw.classificacaoFuncao || undefined,
           nomeGuerra: raw.nomeGuerra || '',
           nomeCompleto: raw.nomeCompleto || '',
           situacao: raw.situacao || 'Solo',
@@ -598,6 +702,24 @@ export async function fsUpdateMilitar(
     const payload: Record<string, unknown> = { updatedAt: serverTimestamp() };
     if (updates.matricula !== undefined) payload.matricula = clampStr(updates.matricula, 32, 'S/N');
     if (updates.postoGraduacao !== undefined) payload.postoGraduacao = normalizePosto(updates.postoGraduacao);
+    if ('quadroOficial' in updates) {
+      payload.quadroOficial =
+        updates.quadroOficial === 'QOEM' || updates.quadroOficial === 'QOE'
+          ? updates.quadroOficial
+          : deleteField();
+    }
+    if ('classificacaoPosto' in updates) {
+      const normalizedClassif = normalizeClassificacaoKey(
+        updates.classificacaoPosto,
+        updates.quadroOficial
+      );
+      payload.classificacaoPosto = normalizedClassif ? normalizedClassif : deleteField();
+    }
+    if ('classificacaoFuncao' in updates) {
+      payload.classificacaoFuncao = updates.classificacaoFuncao?.trim()
+        ? clampStr(updates.classificacaoFuncao, 120)
+        : deleteField();
+    }
     if (updates.nomeGuerra !== undefined) payload.nomeGuerra = clampStr(updates.nomeGuerra, 80, 'MILITAR').toUpperCase();
     if (updates.nomeCompleto !== undefined) payload.nomeCompleto = clampStr(updates.nomeCompleto, 160, 'MILITAR').toUpperCase();
     if (updates.situacao !== undefined) payload.situacao = clampStr(updates.situacao, 80, 'Solo');
@@ -1167,5 +1289,176 @@ export async function fsSyncExtrasRegistros(
     await commitInChunks(ops);
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, 'extras_registros');
+  }
+}
+
+// ============================================================================
+// Quadro de Vagas Previstas por Classificação (QOEM, QOE e Praças QPC)
+// ============================================================================
+export const DEFAULT_QUADRO_VAGAS: QuadroVagasClassificacao = {
+  'Cel QOEM': 0,
+  'Cel QOE': 0,
+  'Ten-Cel QOEM': 1,
+  'Ten-Cel QOE': 0,
+  'Maj QOEM': 1,
+  'Maj QOE': 0,
+  'Cap QOEM': 3,
+  'Cap QOE': 1,
+  '1º Ten QOEM': 4,
+  '1º Ten QOE': 0,
+  '2º Ten QOEM': 6,
+  '2º Ten QOE': 2,
+  Subten: 3,
+  '1º Sgt': 12,
+  '2º Sgt': 28,
+  '3º Sgt': 70,
+  Cb: 83,
+  Sd: 186,
+};
+
+const PREVIOUS_DEFAULT_QUADRO_VAGAS: QuadroVagasClassificacao = {
+  'Cel QOEM': 0,
+  'Cel QOE': 0,
+  'Ten-Cel QOEM': 1,
+  'Ten-Cel QOE': 0,
+  'Maj QOEM': 2,
+  'Maj QOE': 0,
+  'Cap QOEM': 4,
+  'Cap QOE': 2,
+  '1º Ten QOEM': 5,
+  '1º Ten QOE': 3,
+  '2º Ten QOEM': 5,
+  '2º Ten QOE': 3,
+  Subten: 6,
+  '1º Sgt': 14,
+  '2º Sgt': 25,
+  '3º Sgt': 50,
+  Cb: 90,
+  Sd: 190,
+};
+
+function quadroDocToMap(raw: Record<string, unknown>): QuadroVagasClassificacao {
+  const mapped: QuadroVagasClassificacao = {
+    'Cel QOEM': clampInt(raw.vagasCel as number, 0, 2000, DEFAULT_QUADRO_VAGAS['Cel QOEM']),
+    'Cel QOE': clampInt(raw.vagasCelQoe as number, 0, 2000, DEFAULT_QUADRO_VAGAS['Cel QOE']),
+    'Ten-Cel QOEM': clampInt(
+      raw.vagasTenCel as number,
+      0,
+      2000,
+      DEFAULT_QUADRO_VAGAS['Ten-Cel QOEM']
+    ),
+    'Ten-Cel QOE': clampInt(
+      raw.vagasTenCelQoe as number,
+      0,
+      2000,
+      DEFAULT_QUADRO_VAGAS['Ten-Cel QOE']
+    ),
+    'Maj QOEM': clampInt(raw.vagasMaj as number, 0, 2000, DEFAULT_QUADRO_VAGAS['Maj QOEM']),
+    'Maj QOE': clampInt(raw.vagasMajQoe as number, 0, 2000, DEFAULT_QUADRO_VAGAS['Maj QOE']),
+    'Cap QOEM': clampInt(raw.vagasCap as number, 0, 2000, DEFAULT_QUADRO_VAGAS['Cap QOEM']),
+    'Cap QOE': clampInt(raw.vagasCapQoe as number, 0, 2000, DEFAULT_QUADRO_VAGAS['Cap QOE']),
+    '1º Ten QOEM': clampInt(
+      raw.vagas1Ten as number,
+      0,
+      2000,
+      DEFAULT_QUADRO_VAGAS['1º Ten QOEM']
+    ),
+    '1º Ten QOE': clampInt(
+      raw.vagas1TenQoe as number,
+      0,
+      2000,
+      DEFAULT_QUADRO_VAGAS['1º Ten QOE']
+    ),
+    '2º Ten QOEM': clampInt(
+      raw.vagas2Ten as number,
+      0,
+      2000,
+      DEFAULT_QUADRO_VAGAS['2º Ten QOEM']
+    ),
+    '2º Ten QOE': clampInt(
+      raw.vagas2TenQoe as number,
+      0,
+      2000,
+      DEFAULT_QUADRO_VAGAS['2º Ten QOE']
+    ),
+    Subten: clampInt(raw.vagasSubten as number, 0, 2000, DEFAULT_QUADRO_VAGAS.Subten),
+    '1º Sgt': clampInt(raw.vagas1Sgt as number, 0, 2000, DEFAULT_QUADRO_VAGAS['1º Sgt']),
+    '2º Sgt': clampInt(raw.vagas2Sgt as number, 0, 2000, DEFAULT_QUADRO_VAGAS['2º Sgt']),
+    '3º Sgt': clampInt(raw.vagas3Sgt as number, 0, 2000, DEFAULT_QUADRO_VAGAS['3º Sgt']),
+    Cb: clampInt(raw.vagasCb as number, 0, 2000, DEFAULT_QUADRO_VAGAS.Cb),
+    Sd: clampInt(raw.vagasSd as number, 0, 2000, DEFAULT_QUADRO_VAGAS.Sd),
+  };
+
+  const matchesPreviousDefault = VALID_CLASSIFICACOES.every(
+    (key) => mapped[key] === PREVIOUS_DEFAULT_QUADRO_VAGAS[key]
+  );
+  if (matchesPreviousDefault) {
+    return { ...DEFAULT_QUADRO_VAGAS };
+  }
+
+  return mapped;
+}
+
+export function subscribeQuadroVagas(
+  ownerId: string,
+  onData: (vagas: QuadroVagasClassificacao) => void
+): Unsubscribe {
+  const docId = makeOwnedDocId(ownerId, 'QUADRO-VAGAS', 'QUADRO');
+  const path = `classificacao_quadros/${docId}`;
+  return onSnapshot(
+    doc(db, 'classificacao_quadros', docId),
+    (snap) => {
+      if (!snap.exists()) {
+        onData({ ...DEFAULT_QUADRO_VAGAS });
+        return;
+      }
+      onData(quadroDocToMap(snap.data() as Record<string, unknown>));
+    },
+    (error) => handleFirestoreError(error, OperationType.GET, path)
+  );
+}
+
+export async function fsSaveQuadroVagas(
+  ownerId: string,
+  vagas: QuadroVagasClassificacao
+): Promise<void> {
+  const docId = makeOwnedDocId(ownerId, 'QUADRO-VAGAS', 'QUADRO');
+  const path = `classificacao_quadros/${docId}`;
+  const ref = doc(db, 'classificacao_quadros', docId);
+  try {
+    const existingSnap = await getDoc(ref);
+    const fields = {
+      vagasCel: clampInt(vagas['Cel QOEM'], 0, 2000, 0),
+      vagasCelQoe: clampInt(vagas['Cel QOE'], 0, 2000, 0),
+      vagasTenCel: clampInt(vagas['Ten-Cel QOEM'], 0, 2000, 0),
+      vagasTenCelQoe: clampInt(vagas['Ten-Cel QOE'], 0, 2000, 0),
+      vagasMaj: clampInt(vagas['Maj QOEM'], 0, 2000, 0),
+      vagasMajQoe: clampInt(vagas['Maj QOE'], 0, 2000, 0),
+      vagasCap: clampInt(vagas['Cap QOEM'], 0, 2000, 0),
+      vagasCapQoe: clampInt(vagas['Cap QOE'], 0, 2000, 0),
+      vagas1Ten: clampInt(vagas['1º Ten QOEM'], 0, 2000, 0),
+      vagas1TenQoe: clampInt(vagas['1º Ten QOE'], 0, 2000, 0),
+      vagas2Ten: clampInt(vagas['2º Ten QOEM'], 0, 2000, 0),
+      vagas2TenQoe: clampInt(vagas['2º Ten QOE'], 0, 2000, 0),
+      vagasSubten: clampInt(vagas.Subten, 0, 2000, 0),
+      vagas1Sgt: clampInt(vagas['1º Sgt'], 0, 2000, 0),
+      vagas2Sgt: clampInt(vagas['2º Sgt'], 0, 2000, 0),
+      vagas3Sgt: clampInt(vagas['3º Sgt'], 0, 2000, 0),
+      vagasCb: clampInt(vagas.Cb, 0, 2000, 0),
+      vagasSd: clampInt(vagas.Sd, 0, 2000, 0),
+      updatedAt: serverTimestamp(),
+    };
+
+    if (existingSnap.exists()) {
+      await updateDoc(ref, fields);
+    } else {
+      await setDoc(ref, {
+        ownerId,
+        ...fields,
+        createdAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
   }
 }
