@@ -181,7 +181,7 @@ function dateFileSuffix(): string {
 }
 
 // ============================================================================
-// 1. RELATÓRIO GERAL (VISÃO GERAL — TODO O CONTEÚDO DO APP)
+// 1. RELATÓRIO GERAL COMPLETO (VISÃO GERAL — SEM ABA ESCALA EXTRA)
 // ============================================================================
 export interface RelatorioGeralParams {
   metrics: DashboardMetrics;
@@ -189,7 +189,6 @@ export interface RelatorioGeralParams {
   ferias: PrevisaoFerias[];
   dispensas: DispensaMedicaLTS[];
   supervisores: SupervisorOficial[];
-  extras: SoldierService[];
   quadroVagas: QuadroVagasClassificacao;
   afastadosBreakdown: {
     ferias: number;
@@ -206,7 +205,6 @@ export async function generateRelatorioGeralPdf(params: RelatorioGeralParams): P
     ferias,
     dispensas,
     supervisores,
-    extras,
     quadroVagas,
     afastadosBreakdown,
   } = params;
@@ -216,8 +214,8 @@ export async function generateRelatorioGeralPdf(params: RelatorioGeralParams): P
 
   let y = drawDocumentHeader(
     doc,
-    'RELATÓRIO GERAL DO BATALHÃO',
-    'Consolidação completa: Visão Geral, Classificações, Efetivo, Férias, Dispensas/LTS, Serviços Extras e Supervisores',
+    'RELATÓRIO GERAL DO BATALHÃO (COMPLETO)',
+    'Consolidação completa: Visão Geral, Classificações, Efetivo, Férias, Dispensas/LTS e Supervisores',
     brasao
   );
 
@@ -421,7 +419,7 @@ export async function generateRelatorioGeralPdf(params: RelatorioGeralParams): P
   } else {
     autoTable(doc, {
       startY: y,
-      head: [['Nº', 'Tipo', 'Posto', 'Militar', 'Matrícula', 'Início', 'Fim Previsto', 'Dias', 'CID', 'Situação']],
+      head: [['Nº', 'Tipo', 'Posto', 'Militar', 'Matrícula', 'Início', 'Fim Previsto', 'Dias', 'CID', 'Homologação', 'Situação']],
       body: dispensas.map((d, idx) => [
         String(idx + 1),
         d.tipo,
@@ -432,6 +430,7 @@ export async function generateRelatorioGeralPdf(params: RelatorioGeralParams): P
         formatDateIsoToBR(d.dataFimPrevista),
         String(d.diasAfastamento),
         d.cid || '—',
+        d.homologada ? 'Foi Homologada' : 'Não foi Homologada',
         d.situacao,
       ]),
       theme: 'striped',
@@ -442,53 +441,14 @@ export async function generateRelatorioGeralPdf(params: RelatorioGeralParams): P
   }
   y = getFinalY(doc, y + 20);
 
-  // SEÇÃO 6: SERVIÇOS EXTRAS
-  y = drawSectionHeading(doc, `6. SERVIÇOS EXTRAS (${extras.length} MILITARES NA FILA)`, y);
-
-  if (extras.length === 0) {
-    autoTable(doc, {
-      startY: y,
-      head: [['Serviços Extras']],
-      body: [['Nenhum registro de serviço extra encontrado.']],
-      theme: 'grid',
-      styles: { fontSize: 8.5 },
-      headStyles: { fillColor: NAVY_RGB, textColor: 255 },
-    });
-  } else {
-    const sortedExtras = [...extras].sort((a, b) => {
-      if (!a.lastService && !b.lastService) return a.name.localeCompare(b.name, 'pt-BR');
-      if (!a.lastService) return -1;
-      if (!b.lastService) return 1;
-      return a.lastService.getTime() - b.lastService.getTime();
-    });
-    autoTable(doc, {
-      startY: y,
-      head: [['Ordem', 'Militar', 'Último Serviço Extra', 'Total Realizados', 'Extras Futuros Agendados']],
-      body: sortedExtras.map((s, idx) => [
-        String(idx + 1),
-        s.name,
-        formatDateObjToBR(s.lastService),
-        String(s.allServices?.length || 0),
-        s.futureExtras && s.futureExtras.length > 0
-          ? s.futureExtras.map((f) => f.original).join(', ')
-          : 'Nenhum',
-      ]),
-      theme: 'striped',
-      styles: { fontSize: 7.5, cellPadding: 1.8 },
-      headStyles: { fillColor: [180, 83, 9], textColor: 255, fontStyle: 'bold' },
-      alternateRowStyles: { fillColor: LIGHT_BG_RGB },
-    });
-  }
-  y = getFinalY(doc, y + 20);
-
-  // SEÇÃO 7: OFICIAIS SUPERVISORES
-  y = drawSectionHeading(doc, `7. OFICIAIS SUPERVISORES E OPERAÇÕES (${supervisores.length} OFICIAIS)`, y);
+  // SEÇÃO 6: SUPERVISORES E OPERAÇÕES
+  y = drawSectionHeading(doc, `6. SUPERVISORES E OPERAÇÕES (${supervisores.length} CONCORRENTES)`, y);
 
   if (supervisores.length === 0) {
     autoTable(doc, {
       startY: y,
       head: [['Supervisores']],
-      body: [['Nenhum oficial supervisor cadastrado.']],
+      body: [['Nenhum supervisor cadastrado.']],
       theme: 'grid',
       styles: { fontSize: 8.5 },
       headStyles: { fillColor: NAVY_RGB, textColor: 255 },
@@ -496,7 +456,7 @@ export async function generateRelatorioGeralPdf(params: RelatorioGeralParams): P
   } else {
     autoTable(doc, {
       startY: y,
-      head: [['Nº', 'Posto', 'Nome de Guerra', 'Matrícula', 'Função', 'Status Escala', 'Última Operação', 'Data', 'Dias s/ Op.', 'Total Op.']],
+      head: [['Nº', 'Posto/Grad.', 'Nome de Guerra', 'Matrícula', 'Função', 'Status Escala', 'Última Operação', 'Data', 'Dias s/ Op.', 'Total Op.']],
       body: supervisores.map((s, idx) => {
         const dias = calcularDiasSemOperacao(s.ultimaOperacaoData);
         return [
@@ -520,7 +480,619 @@ export async function generateRelatorioGeralPdf(params: RelatorioGeralParams): P
   }
 
   addPageFooters(doc, 'Relatório Geral Completo');
-  doc.save(`Relatorio_Geral_4BPM_${dateFileSuffix()}.pdf`);
+  doc.save(`Relatorio_Geral_Completo_4BPM_${dateFileSuffix()}.pdf`);
+}
+
+// ============================================================================
+// 1B. RELATÓRIO GERAL RESUMIDO EM 1 PÁGINA (PANORAMA EXECUTIVO COM GRÁFICOS)
+// ============================================================================
+function drawPieSector(
+  doc: jsPDF,
+  cx: number,
+  cy: number,
+  r: number,
+  startAngle: number,
+  endAngle: number,
+  rgb: [number, number, number]
+) {
+  const span = endAngle - startAngle;
+  if (span <= 0.001) return;
+  const steps = Math.max(4, Math.ceil(span / 0.06));
+  doc.setFillColor(...rgb);
+  doc.setDrawColor(...rgb);
+  for (let i = 0; i < steps; i++) {
+    const a1 = startAngle + (span * i) / steps;
+    const a2 = startAngle + (span * (i + 1)) / steps;
+    doc.triangle(
+      cx,
+      cy,
+      cx + r * Math.cos(a1),
+      cy + r * Math.sin(a1),
+      cx + r * Math.cos(a2),
+      cy + r * Math.sin(a2),
+      'F'
+    );
+  }
+}
+
+export async function generateRelatorioResumidoPdf(params: RelatorioGeralParams): Promise<void> {
+  const {
+    metrics,
+    efetivo,
+    ferias,
+    dispensas,
+    supervisores,
+    quadroVagas,
+    afastadosBreakdown,
+  } = params;
+
+  const brasao = await loadBrasaoDataUrl();
+  const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' }) as JsPdfWithAutoTable;
+  const pageWidth = doc.internal.pageSize.getWidth(); // 297
+  const pageHeight = doc.internal.pageSize.getHeight(); // 210
+
+  // Compact Top Header (y: 0..22)
+  doc.setFillColor(...NAVY_RGB);
+  doc.rect(0, 0, pageWidth, 22, 'F');
+  let headerTextX = 12;
+  if (brasao) {
+    try {
+      doc.addImage(brasao, 'PNG', 10, 2.5, 13, 17);
+      headerTextX = 27;
+    } catch {
+      headerTextX = 12;
+    }
+  }
+  doc.setTextColor(255, 255, 255);
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(8.5);
+  doc.text('POLÍCIA MILITAR DE ALAGOAS — 4º BATALHÃO DE POLÍCIA MILITAR', headerTextX, 8);
+  doc.setFontSize(12.5);
+  doc.text('PANORAMA GERAL DO BATALHÃO — RELATÓRIO RESUMIDO', headerTextX, 14.5);
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(7.5);
+  doc.setTextColor(219, 234, 254);
+  doc.text(
+    'Síntese Executiva em Página Única: Efetivo, Distribuição, Quadro de Vagas, Saúde/Férias e Supervisores',
+    headerTextX,
+    19.2
+  );
+  doc.setFontSize(7.5);
+  doc.setTextColor(203, 213, 225);
+  doc.text(`Emitido em: ${formatDateTimeNowBR()}`, pageWidth - 12, 8.5, { align: 'right' });
+
+  // Cálculos consolidados
+  const topics = buildClassificacoesTopics(efetivo, quadroVagas);
+  const activeTopics = topics.filter((t) => t.previstas > 0 || t.militares.length > 0);
+  const oficiaisTopics = activeTopics.filter((t) => t.categoria === 'Oficiais');
+  const pracasTopics = activeTopics.filter((t) => t.categoria === 'Praças');
+  const ofPrev = oficiaisTopics.reduce((s, t) => s + t.previstas, 0);
+  const ofPreen = oficiaisTopics.reduce((s, t) => s + t.preenchidas, 0);
+  const prPrev = pracasTopics.reduce((s, t) => s + t.previstas, 0);
+  const prPreen = pracasTopics.reduce((s, t) => s + t.preenchidas, 0);
+  const totalPrev = ofPrev + prPrev;
+  const totalPreen = ofPreen + prPreen;
+  const totalRest = Math.max(0, totalPrev - totalPreen);
+
+  const pctOcupacao =
+    metrics.efetivoTotalPrevisto > 0
+      ? Math.round((metrics.efetivoExistente / metrics.efetivoTotalPrevisto) * 100)
+      : 0;
+  const pctProntidao =
+    metrics.efetivoExistente > 0
+      ? Math.round((metrics.efetivoDisponivel / metrics.efetivoExistente) * 100)
+      : 0;
+
+  const ativosSup = supervisores.filter((s) => s.ativoNaEscala);
+  const subtenSupCount = supervisores.filter((s) => s.postoGraduacao === 'Subten').length;
+  const totalOpsCount = supervisores.reduce(
+    (acc, s) => acc + (s.historicoOperacoes?.length || (s.ultimaOperacaoData ? 1 : 0)),
+    0
+  );
+
+  // Row 1: 6 KPI Cards (y: 25..42)
+  const kpiCards: {
+    label: string;
+    value: string;
+    sub: string;
+    accent: [number, number, number];
+  }[] = [
+    {
+      label: 'EFETIVO PREVISTO',
+      value: String(metrics.efetivoTotalPrevisto),
+      sub: `QO: ${ofPrev} | QPC: ${prPrev}`,
+      accent: [30, 58, 138],
+    },
+    {
+      label: 'EFETIVO EXISTENTE',
+      value: String(metrics.efetivoExistente),
+      sub: `${pctOcupacao}% do previsto`,
+      accent: [15, 36, 71],
+    },
+    {
+      label: 'EFETIVO DISPONÍVEL',
+      value: String(metrics.efetivoDisponivel),
+      sub: `${pctProntidao}% pronto p/ serviço`,
+      accent: [5, 150, 105],
+    },
+    {
+      label: 'INDISPONÍVEL',
+      value: String(metrics.afastados),
+      sub: `Férias, LTS, Dispensas`,
+      accent: [217, 119, 6],
+    },
+    {
+      label: 'ATIV. FIM / MEIO',
+      value: `${metrics.atividadeFimGeral} / ${metrics.atividadeMeio}`,
+      sub: 'Operacional / Adm.',
+      accent: [37, 99, 235],
+    },
+    {
+      label: 'SUPERVISORES ATIVOS',
+      value: `${ativosSup.length}/${supervisores.length}`,
+      sub: `${totalOpsCount} op. • ${subtenSupCount} ST`,
+      accent: [79, 70, 229],
+    },
+  ];
+
+  const cardGap = 2.6;
+  const marginX = 12;
+  const cardW = (pageWidth - marginX * 2 - cardGap * 5) / 6;
+  const cardY = 25;
+  const cardH = 17.5;
+
+  kpiCards.forEach((c, idx) => {
+    const cx = marginX + idx * (cardW + cardGap);
+    doc.setFillColor(248, 250, 252);
+    doc.setDrawColor(226, 232, 240);
+    doc.roundedRect(cx, cardY, cardW, cardH, 2, 2, 'FD');
+    doc.setFillColor(...c.accent);
+    doc.rect(cx, cardY, 1.8, cardH, 'F');
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(6.3);
+    doc.setTextColor(100, 116, 139);
+    doc.text(c.label, cx + 4, cardY + 4.8);
+
+    doc.setFontSize(12.5);
+    doc.setTextColor(15, 23, 42);
+    doc.text(c.value, cx + 4, cardY + 11.5);
+
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(6.3);
+    doc.setTextColor(71, 85, 105);
+    doc.text(c.sub, cx + 4, cardY + 15.5);
+  });
+
+  // Helper to draw Card Panels
+  const drawPanelBox = (x: number, y: number, w: number, h: number, title: string, badge?: string) => {
+    doc.setFillColor(255, 255, 255);
+    doc.setDrawColor(203, 213, 225);
+    doc.roundedRect(x, y, w, h, 2, 2, 'FD');
+
+    doc.setFillColor(241, 245, 249);
+    doc.rect(x + 0.3, y + 0.3, w - 0.6, 7, 'F');
+    doc.setFillColor(...NAVY_RGB);
+    doc.rect(x + 0.3, y + 0.3, 2, 7, 'F');
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(8);
+    doc.setTextColor(...NAVY_RGB);
+    doc.text(title, x + 4.5, y + 5);
+
+    if (badge) {
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(6.8);
+      doc.setTextColor(71, 85, 105);
+      doc.text(badge, x + w - 3, y + 5, { align: 'right' });
+    }
+  };
+
+  // Layout Columns: Left (x=12, w=134), Right (x=151, w=134)
+  const leftX = 12;
+  const rightX = 151;
+  const colW = 134;
+
+  // --------------------------------------------------------------------------
+  // PAINEL 1 (Top-Left): DISTRIBUIÇÃO GERAL DO EFETIVO (GRÁFICO DE ROSCA)
+  // --------------------------------------------------------------------------
+  const p1Y = 45.5;
+  const p1H = 63;
+  drawPanelBox(leftX, p1Y, colW, p1H, '1. DISTRIBUIÇÃO GERAL DO EFETIVO', `${metrics.efetivoExistente} Militares`);
+
+  const donutData: { label: string; value: number; rgb: [number, number, number] }[] = [
+    { label: 'Atividade Fim', value: metrics.atividadeFimGeral, rgb: [37, 99, 235] },
+    { label: 'Atividade Meio', value: metrics.atividadeMeio, rgb: [30, 58, 138] },
+    { label: 'Em Férias', value: metrics.feriasCount, rgb: [245, 158, 11] },
+  ];
+  const donutTotal = donutData.reduce((acc, d) => acc + d.value, 0);
+  const donutCx = leftX + 29;
+  const donutCy = p1Y + 36.5;
+  const donutROuter = 19.5;
+  const donutRInner = 10.5;
+
+  if (donutTotal <= 0) {
+    drawPieSector(doc, donutCx, donutCy, donutROuter, 0, Math.PI * 2, [226, 232, 240]);
+  } else {
+    let angle = -Math.PI / 2;
+    donutData.forEach((seg) => {
+      if (seg.value <= 0) return;
+      const sliceAngle = (seg.value / donutTotal) * Math.PI * 2;
+      drawPieSector(doc, donutCx, donutCy, donutROuter, angle, angle + sliceAngle, seg.rgb);
+      angle += sliceAngle;
+    });
+  }
+  // White inner cutout for Donut
+  doc.setFillColor(255, 255, 255);
+  doc.circle(donutCx, donutCy, donutRInner, 'F');
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(11);
+  doc.setTextColor(15, 23, 42);
+  doc.text(String(metrics.efetivoExistente), donutCx, donutCy + 1, { align: 'center' });
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(5.8);
+  doc.setTextColor(100, 116, 139);
+  doc.text('EXISTENTE', donutCx, donutCy + 4.8, { align: 'center' });
+
+  // Legend & horizontal percent bars beside donut
+  const legX = leftX + 56;
+  const legW = colW - 60;
+  donutData.forEach((item, idx) => {
+    const iy = p1Y + 14 + idx * 12.5;
+    const pct = donutTotal > 0 ? Math.round((item.value / donutTotal) * 100) : 0;
+
+    doc.setFillColor(...item.rgb);
+    doc.roundedRect(legX, iy, 3, 3, 0.5, 0.5, 'F');
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(7.5);
+    doc.setTextColor(30, 41, 59);
+    doc.text(item.label, legX + 5, iy + 2.6);
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(7.5);
+    doc.setTextColor(15, 23, 42);
+    doc.text(`${item.value} (${pct}%)`, legX + legW, iy + 2.6, { align: 'right' });
+
+    // Mini bar track
+    doc.setFillColor(241, 245, 249);
+    doc.roundedRect(legX, iy + 4.5, legW, 3.2, 0.8, 0.8, 'F');
+    const fillW = Math.max(pct > 0 ? 2 : 0, (legW * pct) / 100);
+    if (fillW > 0) {
+      doc.setFillColor(...item.rgb);
+      doc.roundedRect(legX, iy + 4.5, fillW, 3.2, 0.8, 0.8, 'F');
+    }
+  });
+
+  // Bottom mini metrics inside Panel 1
+  doc.setFillColor(248, 250, 252);
+  doc.setDrawColor(226, 232, 240);
+  doc.roundedRect(legX, p1Y + 51.5, legW, 8.5, 1.2, 1.2, 'FD');
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(6.8);
+  doc.setTextColor(5, 150, 105);
+  doc.text(`Prontidão: ${pctProntidao}%`, legX + 3, p1Y + 56.8);
+  doc.setTextColor(30, 58, 138);
+  doc.text(`Ocupação do Quadro: ${pctOcupacao}%`, legX + legW - 3, p1Y + 56.8, { align: 'right' });
+
+  // --------------------------------------------------------------------------
+  // PAINEL 2 (Bottom-Left): QUADRO DE VAGAS POR POSTO / GRADUAÇÃO
+  // --------------------------------------------------------------------------
+  const p2Y = 111.5;
+  const p2H = 84;
+  drawPanelBox(
+    leftX,
+    p2Y,
+    colW,
+    p2H,
+    '2. QUADRO DE VAGAS POR POSTO / GRADUAÇÃO',
+    `Prev: ${totalPrev} • Preen: ${totalPreen} • Vagas: ${totalRest}`
+  );
+
+  // Two summary pills: Oficiais (QO) vs Praças (QPC)
+  const qSumY = p2Y + 9.5;
+  const halfSumW = (colW - 10) / 2;
+
+  const renderGroupProgress = (
+    x: number,
+    title: string,
+    filled: number,
+    planned: number,
+    barRgb: [number, number, number]
+  ) => {
+    const pct = planned > 0 ? Math.min(100, Math.round((filled / planned) * 100)) : 0;
+    doc.setFillColor(248, 250, 252);
+    doc.setDrawColor(226, 232, 240);
+    doc.roundedRect(x, qSumY, halfSumW, 9.5, 1.2, 1.2, 'FD');
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(6.8);
+    doc.setTextColor(15, 23, 42);
+    doc.text(title, x + 2.5, qSumY + 3.8);
+    doc.text(`${filled}/${planned} (${pct}%)`, x + halfSumW - 2.5, qSumY + 3.8, { align: 'right' });
+
+    doc.setFillColor(226, 232, 240);
+    doc.roundedRect(x + 2.5, qSumY + 5.5, halfSumW - 5, 2.3, 0.7, 0.7, 'F');
+    const fw = ((halfSumW - 5) * pct) / 100;
+    if (fw > 0) {
+      doc.setFillColor(...barRgb);
+      doc.roundedRect(x + 2.5, qSumY + 5.5, fw, 2.3, 0.7, 0.7, 'F');
+    }
+  };
+
+  renderGroupProgress(leftX + 3.5, 'OFICIAIS (QOEM / QOE)', ofPreen, ofPrev, [37, 99, 235]);
+  renderGroupProgress(leftX + 6.5 + halfSumW, 'PRAÇAS (QPC)', prPreen, prPrev, [15, 36, 71]);
+
+  // Horizontal bars for each active rank
+  const maxRankRows = 14;
+  const visibleTopics = activeTopics.slice(0, maxRankRows);
+  const rankStartY = p2Y + 21.5;
+  const availableRankH = p2H - 23.5;
+  const rowStep = Math.min(4.6, availableRankH / Math.max(1, visibleTopics.length));
+
+  visibleTopics.forEach((t, idx) => {
+    const ry = rankStartY + idx * rowStep;
+    const labelX = leftX + 4;
+    const barX = leftX + 32;
+    const barW = colW - 60;
+    const ratio = t.previstas > 0 ? Math.min(1, t.preenchidas / t.previstas) : t.preenchidas > 0 ? 1 : 0;
+    const barColor: [number, number, number] =
+      t.excedente > 0
+        ? [217, 119, 6]
+        : t.restantes === 0 && t.previstas > 0
+        ? [5, 150, 105]
+        : t.categoria === 'Oficiais'
+        ? [37, 99, 235]
+        : [30, 58, 138];
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(6.5);
+    doc.setTextColor(30, 41, 59);
+    doc.text(t.displayTag, labelX, ry + 2.6);
+
+    doc.setFillColor(241, 245, 249);
+    doc.roundedRect(barX, ry + 0.4, barW, 2.7, 0.6, 0.6, 'F');
+    if (ratio > 0) {
+      doc.setFillColor(...barColor);
+      doc.roundedRect(barX, ry + 0.4, Math.max(1.5, barW * ratio), 2.7, 0.6, 0.6, 'F');
+    }
+
+    const statusText =
+      t.excedente > 0
+        ? `+${t.excedente} exc.`
+        : t.restantes > 0
+        ? `-${t.restantes} ab.`
+        : 'OK';
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(6.3);
+    doc.setTextColor(15, 23, 42);
+    doc.text(`${t.preenchidas}/${t.previstas}`, barX + barW + 2, ry + 2.6);
+
+    doc.setFont('helvetica', 'normal');
+    doc.setTextColor(
+      t.excedente > 0 ? 180 : t.restantes > 0 ? 100 : 5,
+      t.excedente > 0 ? 83 : t.restantes > 0 ? 116 : 150,
+      t.excedente > 0 ? 9 : t.restantes > 0 ? 139 : 105
+    );
+    doc.text(statusText, leftX + colW - 3.5, ry + 2.6, { align: 'right' });
+  });
+
+  // --------------------------------------------------------------------------
+  // PAINEL 3 (Top-Right): AFASTAMENTOS, SAÚDE, HOMOLOGAÇÃO E FÉRIAS
+  // --------------------------------------------------------------------------
+  const p3Y = 45.5;
+  const p3H = 63;
+  const totalAfastadosCat =
+    afastadosBreakdown.ferias +
+    afastadosBreakdown.lts +
+    afastadosBreakdown.dispensasVigentes +
+    afastadosBreakdown.licencasEspeciais;
+
+  drawPanelBox(
+    rightX,
+    p3Y,
+    colW,
+    p3H,
+    '3. AFASTAMENTOS, SAÚDE & HOMOLOGAÇÃO',
+    `Total Afastados: ${totalAfastadosCat}`
+  );
+
+  const afastBars: { label: string; value: number; rgb: [number, number, number] }[] = [
+    { label: 'Férias (Mês/Gozo)', value: afastadosBreakdown.ferias, rgb: [16, 185, 129] },
+    { label: 'LTS (Junta Médica)', value: afastadosBreakdown.lts, rgb: [13, 148, 136] },
+    { label: 'Dispensas Médicas', value: afastadosBreakdown.dispensasVigentes, rgb: [220, 38, 38] },
+    { label: 'Licenças Especiais', value: afastadosBreakdown.licencasEspeciais, rgb: [79, 70, 229] },
+  ];
+  const maxAfastVal = Math.max(1, ...afastBars.map((b) => b.value));
+
+  afastBars.forEach((b, idx) => {
+    const by = p3Y + 10.5 + idx * 7.8;
+    const bTrackX = rightX + 44;
+    const bTrackW = colW - 58;
+    const bw = b.value > 0 ? Math.max(2, (bTrackW * b.value) / maxAfastVal) : 0;
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(6.8);
+    doc.setTextColor(51, 65, 85);
+    doc.text(b.label, rightX + 4, by + 3.2);
+
+    doc.setFillColor(241, 245, 249);
+    doc.roundedRect(bTrackX, by + 0.6, bTrackW, 3.6, 0.8, 0.8, 'F');
+    if (bw > 0) {
+      doc.setFillColor(...b.rgb);
+      doc.roundedRect(bTrackX, by + 0.6, bw, 3.6, 0.8, 0.8, 'F');
+    }
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(7.2);
+    doc.setTextColor(15, 23, 42);
+    doc.text(String(b.value).padStart(2, '0'), rightX + colW - 4, by + 3.4, { align: 'right' });
+  });
+
+  // Homologação & Férias Breakdown cards inside bottom of Panel 3
+  const dispensasHomologadas = dispensas.filter((d) => d.homologada).length;
+  const dispensasNaoHomologadas = dispensas.length - dispensasHomologadas;
+  const feriasEmGozo = ferias.filter((f) => f.situacao === 'Em Gozo').length;
+  const feriasPrevistas = ferias.filter((f) => f.situacao === 'Prevista').length;
+
+  const box3Y = p3Y + 43.5;
+  const box3W = (colW - 10) / 2;
+
+  // Box Homologação
+  doc.setFillColor(254, 242, 242);
+  doc.setDrawColor(254, 202, 202);
+  doc.roundedRect(rightX + 3.5, box3Y, box3W, 16.5, 1.5, 1.5, 'FD');
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(6.8);
+  doc.setTextColor(153, 27, 27);
+  doc.text('STATUS DE HOMOLOGAÇÃO (LTS/DISP.)', rightX + 6, box3Y + 4.8);
+  doc.setFontSize(7.2);
+  doc.setTextColor(5, 150, 105);
+  doc.text(`Homologadas: ${dispensasHomologadas}`, rightX + 6, box3Y + 10);
+  doc.setTextColor(185, 28, 28);
+  doc.text(`Não Homologadas: ${dispensasNaoHomologadas}`, rightX + 6, box3Y + 14.3);
+
+  // Box Férias Anuais
+  doc.setFillColor(236, 253, 245);
+  doc.setDrawColor(167, 243, 208);
+  doc.roundedRect(rightX + 6.5 + box3W, box3Y, box3W, 16.5, 1.5, 1.5, 'FD');
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(6.8);
+  doc.setTextColor(6, 78, 59);
+  doc.text(`PLANO DE FÉRIAS (${ferias.length} REG.)`, rightX + 9 + box3W, box3Y + 4.8);
+  doc.setFontSize(7.2);
+  doc.setTextColor(15, 23, 42);
+  doc.text(`Em Gozo: ${feriasEmGozo}  |  Previstas: ${feriasPrevistas}`, rightX + 9 + box3W, box3Y + 10);
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(6.5);
+  doc.setTextColor(71, 85, 105);
+  doc.text(
+    `Concluídas: ${ferias.filter((f) => f.situacao === 'Concluída').length} • Interr.: ${ferias.filter((f) => f.situacao === 'Interrompida').length}`,
+    rightX + 9 + box3W,
+    box3Y + 14.3
+  );
+
+  // --------------------------------------------------------------------------
+  // PAINEL 4 (Bottom-Right): SUPERVISORES & RESUMO OPERACIONAL
+  // --------------------------------------------------------------------------
+  const p4Y = 111.5;
+  const p4H = 84;
+  drawPanelBox(
+    rightX,
+    p4Y,
+    colW,
+    p4H,
+    '4. SUPERVISORES & RESUMO OPERACIONAL',
+    `${ativosSup.length} Ativos • ${totalOpsCount} Operações`
+  );
+
+  // Top summary strip inside Panel 4
+  const supSummaryY = p4Y + 9.5;
+  doc.setFillColor(248, 250, 252);
+  doc.setDrawColor(226, 232, 240);
+  doc.roundedRect(rightX + 3.5, supSummaryY, colW - 7, 9, 1.2, 1.2, 'FD');
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(6.8);
+  doc.setTextColor(30, 41, 59);
+  doc.text(
+    `Concorrentes: ${supervisores.length}   |   Ativos: ${ativosSup.length}   |   Subtenentes Incluídos: ${subtenSupCount}   |   Operações: ${totalOpsCount}`,
+    rightX + colW / 2,
+    supSummaryY + 5.7,
+    { align: 'center' }
+  );
+
+  // Subheading for Top Waiting Supervisors
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(6.8);
+  doc.setTextColor(71, 85, 105);
+  doc.text('ESCALA DE SUPERVISÃO — MAIOR TEMPO SEM OPERAÇÃO (TOP 6 ATIVOS)', rightX + 4, p4Y + 23);
+
+  const rankedSupervisores = [...ativosSup]
+    .map((s) => ({
+      sup: s,
+      dias: calcularDiasSemOperacao(s.ultimaOperacaoData),
+    }))
+    .sort((a, b) => {
+      if (a.dias === null && b.dias === null) return a.sup.nomeGuerra.localeCompare(b.sup.nomeGuerra);
+      if (a.dias === null) return -1;
+      if (b.dias === null) return 1;
+      return b.dias - a.dias;
+    })
+    .slice(0, 6);
+
+  const maxDias = Math.max(
+    1,
+    ...rankedSupervisores.map((r) => (r.dias === null ? 60 : r.dias))
+  );
+
+  if (rankedSupervisores.length === 0) {
+    doc.setFont('helvetica', 'italic');
+    doc.setFontSize(7.5);
+    doc.setTextColor(100, 116, 139);
+    doc.text('Nenhum supervisor ativo cadastrado no momento.', rightX + colW / 2, p4Y + 42, { align: 'center' });
+  } else {
+    rankedSupervisores.forEach((item, idx) => {
+      const sy = p4Y + 26.5 + idx * 7.6;
+      const nameStr = `${item.sup.postoGraduacao} ${item.sup.nomeGuerra}`.slice(0, 22);
+      const opStr = item.sup.ultimaOperacaoData
+        ? `${formatDateIsoToBR(item.sup.ultimaOperacaoData)}`
+        : 'Sem registro';
+
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(6.6);
+      doc.setTextColor(15, 23, 42);
+      doc.text(`${idx + 1}. ${nameStr}`, rightX + 4, sy + 3.2);
+
+      const barX = rightX + 52;
+      const barW = colW - 84;
+      const barVal = item.dias === null ? maxDias : item.dias;
+      const fillW = Math.max(2, (barW * barVal) / maxDias);
+      const barRgb: [number, number, number] =
+        item.dias === null ? [217, 119, 6] : item.dias >= 15 ? [220, 38, 38] : [37, 99, 235];
+
+      doc.setFillColor(241, 245, 249);
+      doc.roundedRect(barX, sy + 0.7, barW, 3.2, 0.7, 0.7, 'F');
+      doc.setFillColor(...barRgb);
+      doc.roundedRect(barX, sy + 0.7, fillW, 3.2, 0.7, 0.7, 'F');
+
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(6.4);
+      doc.setTextColor(...barRgb);
+      doc.text(
+        item.dias === null ? 'S/ Reg.' : `${item.dias}d (${opStr})`,
+        rightX + colW - 4,
+        sy + 3.2,
+        { align: 'right' }
+      );
+    });
+  }
+
+  // Bottom Executive Callout inside Panel 4
+  const calloutY = p4Y + 73;
+  doc.setFillColor(239, 246, 255);
+  doc.setDrawColor(191, 219, 254);
+  doc.roundedRect(rightX + 3.5, calloutY, colW - 7, 8.5, 1.2, 1.2, 'FD');
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(6.6);
+  doc.setTextColor(30, 58, 138);
+  const alertSummary =
+    dispensasNaoHomologadas > 0
+      ? `Atenção: ${dispensasNaoHomologadas} dispensa(s)/LTS aguardando homologação • ${totalRest} vaga(s) em aberto no quadro.`
+      : `Situação Regular: Todas as dispensas/LTS homologadas • ${totalRest} vaga(s) em aberto no quadro.`;
+  doc.text(alertSummary, rightX + 6, calloutY + 5.4);
+
+  // Page Footer (1 page only)
+  doc.setDrawColor(226, 232, 240);
+  doc.line(12, pageHeight - 10.5, pageWidth - 12, pageHeight - 10.5);
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(7.2);
+  doc.setTextColor(...SLATE_RGB);
+  doc.text('4º BPM - Gestão de Efetivo • Relatório Executivo Resumido (Panorama em 1 Página)', 12, pageHeight - 5.5);
+  doc.text('Página 1 de 1', pageWidth - 12, pageHeight - 5.5, { align: 'right' });
+
+  doc.save(`Relatorio_Resumido_4BPM_${dateFileSuffix()}.pdf`);
 }
 
 // ============================================================================
@@ -651,7 +1223,7 @@ export async function generateRelatorioDispensasPdf(
 
   autoTable(doc, {
     startY: y,
-    head: [['Nº', 'Tipo', 'Posto', 'Militar', 'Matrícula', 'Início', 'Fim Previsto', 'Dias', 'CID', 'Situação', 'Observação']],
+    head: [['Nº', 'Tipo', 'Posto', 'Militar', 'Matrícula', 'Início', 'Fim Previsto', 'Dias', 'CID', 'Homologação', 'Situação', 'Observação']],
     body:
       dispensasList.length > 0
         ? dispensasList.map((d, idx) => [
@@ -664,10 +1236,11 @@ export async function generateRelatorioDispensasPdf(
             formatDateIsoToBR(d.dataFimPrevista),
             String(d.diasAfastamento),
             d.cid || '—',
+            d.homologada ? 'Foi Homologada' : 'Não foi Homologada',
             d.situacao,
             d.observacoes || '—',
           ])
-        : [['—', '—', '—', 'Nenhum registro de dispensa/LTS encontrado.', '—', '—', '—', '—', '—', '—', '—']],
+        : [['—', '—', '—', 'Nenhum registro de dispensa/LTS encontrado.', '—', '—', '—', '—', '—', '—', '—', '—']],
     theme: 'striped',
     styles: { fontSize: 7.8, cellPadding: 2 },
     headStyles: { fillColor: [153, 27, 27], textColor: 255, fontStyle: 'bold' },

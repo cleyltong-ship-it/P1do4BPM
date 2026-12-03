@@ -43,6 +43,7 @@ export const ManualDispensaModal: React.FC<ManualDispensaModalProps> = ({
   const [descricaoCid, setDescricaoCid] = useState<string>('');
   const [medicoOuJunta, setMedicoOuJunta] = useState<string>('');
   const [situacao, setSituacao] = useState<'Em Andamento' | 'Concluída' | 'Prevista'>('Em Andamento');
+  const [homologada, setHomologada] = useState<boolean>(false);
   const [observacoes, setObservacoes] = useState<string>('');
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
@@ -60,6 +61,7 @@ export const ManualDispensaModal: React.FC<ManualDispensaModalProps> = ({
       setDescricaoCid(initialData.descricaoCid || '');
       setMedicoOuJunta(initialData.medicoOuJunta || '');
       setSituacao(initialData.situacao);
+      setHomologada(Boolean(initialData.homologada));
       setObservacoes(initialData.observacoes || '');
     } else {
       setMatricula('');
@@ -74,6 +76,7 @@ export const ManualDispensaModal: React.FC<ManualDispensaModalProps> = ({
       setDescricaoCid('');
       setMedicoOuJunta('');
       setSituacao('Em Andamento');
+      setHomologada(false);
       setObservacoes('');
     }
     setErrorMessage(null);
@@ -131,6 +134,7 @@ export const ManualDispensaModal: React.FC<ManualDispensaModalProps> = ({
       descricaoCid: descricaoCid.trim() || undefined,
       medicoOuJunta: medicoOuJunta.trim() || undefined,
       situacao,
+      homologada,
       observacoes: observacoes.trim() || undefined,
       documentoOrigem: initialData?.documentoOrigem || 'Cadastro Manual'
     });
@@ -386,6 +390,37 @@ export const ManualDispensaModal: React.FC<ManualDispensaModalProps> = ({
                 placeholder="Ex: JMS / PMAL ou Dr. Fulano - CRM 1234/AL"
                 className="w-full px-3 py-2 bg-slate-50 border border-line rounded-xl text-xs font-medium text-ink focus:ring-2 focus:ring-blue-600 focus:outline-hidden"
               />
+            </div>
+
+            {/* Homologação */}
+            <div className="sm:col-span-2">
+              <label className="block text-xs font-bold text-ink mb-1.5">
+                Status de Homologação (JMS / Comando)
+              </label>
+              <div className="grid grid-cols-2 gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => setHomologada(false)}
+                  className={`px-3 py-2.5 rounded-xl border text-xs font-bold transition-all cursor-pointer ${
+                    !homologada
+                      ? 'bg-amber-50 border-amber-400 text-amber-900 shadow-2xs'
+                      : 'bg-slate-50 border-line text-ink/60 hover:bg-slate-100'
+                  }`}
+                >
+                  Não foi Homologada
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setHomologada(true)}
+                  className={`px-3 py-2.5 rounded-xl border text-xs font-bold transition-all cursor-pointer ${
+                    homologada
+                      ? 'bg-emerald-50 border-emerald-400 text-emerald-900 shadow-2xs'
+                      : 'bg-slate-50 border-line text-ink/60 hover:bg-slate-100'
+                  }`}
+                >
+                  Foi Homologada
+                </button>
+              </div>
             </div>
 
             {/* Observações */}

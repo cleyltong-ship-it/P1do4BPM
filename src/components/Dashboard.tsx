@@ -9,6 +9,7 @@ import {
   TrendingUp,
   FileDown,
   LayoutDashboard,
+  PieChart,
 } from 'lucide-react';
 import {
   EfetivoMilitar,
@@ -16,12 +17,14 @@ import {
   PrevisaoFerias,
   DispensaMedicaLTS,
   SupervisorOficial,
-  SoldierService,
   QuadroVagasClassificacao,
 } from '../types';
 import { MESES_DO_ANO } from '../services/feriasFileParser';
 import { DEFAULT_QUADRO_VAGAS } from '../services/firestoreSyncService';
-import { generateRelatorioGeralPdf } from '../services/pdfReportService';
+import {
+  generateRelatorioGeralPdf,
+  generateRelatorioResumidoPdf,
+} from '../services/pdfReportService';
 
 interface DashboardProps {
   metrics: DashboardMetrics;
@@ -29,7 +32,6 @@ interface DashboardProps {
   ferias?: PrevisaoFerias[];
   dispensas?: DispensaMedicaLTS[];
   supervisores?: SupervisorOficial[];
-  extras?: SoldierService[];
   quadroVagas?: QuadroVagasClassificacao;
   onNavigateToExtras: () => void;
   onNavigateToEfetivo: () => void;
@@ -46,7 +48,6 @@ export const Dashboard: React.FC<DashboardProps> = ({
   ferias = [],
   dispensas = [],
   supervisores = [],
-  extras = [],
   quadroVagas = DEFAULT_QUADRO_VAGAS,
   onNavigateToEfetivo,
   onNavigateToFerias,
@@ -55,7 +56,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
   onOpenImportModal,
 }) => {
   const [hoveredSlice, setHoveredSlice] = useState<string | null>(null);
-  const [isGeneratingPdf, setIsGeneratingPdf] = useState(false);
+  const [generatingType, setGeneratingType] = useState<'resumido' | 'completo' | null>(null);
 
   const currentMonthIndex = new Date().getMonth();
   const currentMonthName = MESES_DO_ANO[currentMonthIndex];
@@ -207,7 +208,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
   const hoveredItem = distributionData.find((d) => d.key === hoveredSlice);
 
   const handleGenerateGeneralPdf = async () => {
-    setIsGeneratingPdf(true);
+    setGeneratingType('completo');
     try {
       await generateRelatorioGeralPdf({
         metrics,
@@ -215,19 +216,35 @@ export const Dashboard: React.FC<DashboardProps> = ({
         ferias,
         dispensas,
         supervisores,
-        extras,
         quadroVagas,
         afastadosBreakdown,
       });
     } finally {
-      setIsGeneratingPdf(false);
+      setGeneratingType(null);
+    }
+  };
+
+  const handleGenerateResumidoPdf = async () => {
+    setGeneratingType('resumido');
+    try {
+      await generateRelatorioResumidoPdf({
+        metrics,
+        efetivo,
+        ferias,
+        dispensas,
+        supervisores,
+        quadroVagas,
+        afastadosBreakdown,
+      });
+    } finally {
+      setGeneratingType(null);
     }
   };
 
   return (
     <div className="space-y-4">
-      {/* Cabeçalho da Visão Geral com Gerar Relatório Geral (PDF) */}
-      <div className="bg-white rounded-2xl border border-slate-200/80 shadow-xs px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+      {/* Cabeçalho da Visão Geral com opções de Relatório Resumido (1 pág.) e Completo */}
+      <div className="bg-white rounded-2xl border border-slate-200/80 shadow-xs px-5 py-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
         <div className="flex items-center gap-3.5">
           <div className="w-10 h-10 rounded-xl bg-[#0F2447] text-white flex items-center justify-center shrink-0">
             <LayoutDashboard size={19} />
@@ -237,20 +254,38 @@ export const Dashboard: React.FC<DashboardProps> = ({
               Visão Geral Operacional — 4º BPM
             </h2>
             <p className="text-xs text-slate-500 mt-0.5">
-              Indicadores consolidados do efetivo, distribuição operacional, afastamentos e escalas do batalhão.
+              Indicadores consolidados do efetivo, distribuição operacional, afastamentos e supervisores do batalhão.
             </p>
           </div>
         </div>
 
-        <button
-          type="button"
-          disabled={isGeneratingPdf}
-          onClick={handleGenerateGeneralPdf}
-          className="h-9 px-4 rounded-xl bg-[#0F2447] hover:bg-[#173363] disabled:opacity-60 text-white text-xs font-semibold flex items-center justify-center gap-2 shadow-2xs transition-colors cursor-pointer shrink-0"
-        >
-          <FileDown size={15} />
-          <span>{isGeneratingPdf ? 'Gerando PDF...' : 'Gerar Relatório Geral'}</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <button
+            type="button"
+            disabled={generatingType !== null}
+            onClick={handleGenerateResumidoPdf}
+            title="Gerar panorama executivo resumido em 1 única página com gráficos (sem Escala Extra)"
+            className="h-9 px-3.5 rounded-xl bg-white border border-slate-300 hover:bg-slate-50 disabled:opacity-60 text-[#0F2447] text-xs font-semibold flex items-center justify-center gap-2 shadow-2xs transition-colors cursor-pointer whitespace-nowrap"
+          >
+            <PieChart size={15} className="text-blue-600" />
+            <span>
+              {generatingType === 'resumido' ? 'Gerando...' : 'Relatório Resumido (1 Pág.)'}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            disabled={generatingType !== null}
+            onClick={handleGenerateGeneralPdf}
+            title="Gerar relatório completo detalhado em PDF (sem Escala Extra)"
+            className="h-9 px-4 rounded-xl bg-[#0F2447] hover:bg-[#173363] disabled:opacity-60 text-white text-xs font-semibold flex items-center justify-center gap-2 shadow-2xs transition-colors cursor-pointer whitespace-nowrap"
+          >
+            <FileDown size={15} />
+            <span>
+              {generatingType === 'completo' ? 'Gerando PDF...' : 'Relatório Completo (PDF)'}
+            </span>
+          </button>
+        </div>
       </div>
 
       {/* Linha Superior (Desktop: 2x2 KPIs à esquerda + Gráfico de Rosca à direita) */}

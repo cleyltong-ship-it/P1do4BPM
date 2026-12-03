@@ -70,6 +70,7 @@ export const UploadDispensaModal: React.FC<UploadDispensaModalProps> = ({
   const [cid, setCid] = useState<string>('');
   const [descricaoCid, setDescricaoCid] = useState<string>('');
   const [medicoOuJunta, setMedicoOuJunta] = useState<string>('');
+  const [homologada, setHomologada] = useState<boolean>(false);
   const [observacoes, setObservacoes] = useState<string>('');
 
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -90,6 +91,7 @@ export const UploadDispensaModal: React.FC<UploadDispensaModalProps> = ({
     setStorageUrl(undefined);
     setStoragePath(undefined);
     setStorageMessage(null);
+    setHomologada(false);
   };
 
   const handleClose = () => {
@@ -175,6 +177,7 @@ export const UploadDispensaModal: React.FC<UploadDispensaModalProps> = ({
       setDescricaoCid(parsed.descricaoCid || '');
       setMedicoOuJunta(parsed.medicoOuJunta || '');
       setObservacoes(parsed.observacoes || '');
+      setHomologada(false);
 
     } catch (err: any) {
       console.error('Erro no processamento do documento:', err);
@@ -243,6 +246,7 @@ export const UploadDispensaModal: React.FC<UploadDispensaModalProps> = ({
       descricaoCid: descricaoCid.trim() || undefined,
       medicoOuJunta: medicoOuJunta.trim() || undefined,
       situacao: 'Em Andamento',
+      homologada,
       observacoes: observacoes.trim() || undefined,
       documentoOrigem: file?.name || 'Atestado_Digitalizado',
       documentoUrl: storageUrl,
@@ -599,6 +603,37 @@ export const UploadDispensaModal: React.FC<UploadDispensaModalProps> = ({
                     placeholder="Ex: Dr. Fulano de Tal - CRM 1234/AL ou JMS PMAL"
                     className="w-full px-3 py-2 bg-slate-50 border border-line rounded-xl text-xs font-medium text-ink focus:ring-2 focus:ring-blue-600 focus:outline-hidden"
                   />
+                </div>
+
+                {/* Status de Homologação */}
+                <div className="sm:col-span-2">
+                  <label className="block text-xs font-bold text-ink mb-1.5">
+                    Status de Homologação (JMS / Comando)
+                  </label>
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <button
+                      type="button"
+                      onClick={() => setHomologada(false)}
+                      className={`px-3 py-2.5 rounded-xl border text-xs font-bold transition-all cursor-pointer ${
+                        !homologada
+                          ? 'bg-amber-50 border-amber-400 text-amber-900 shadow-2xs'
+                          : 'bg-slate-50 border-line text-ink/60 hover:bg-slate-100'
+                      }`}
+                    >
+                      Não foi Homologada
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setHomologada(true)}
+                      className={`px-3 py-2.5 rounded-xl border text-xs font-bold transition-all cursor-pointer ${
+                        homologada
+                          ? 'bg-emerald-50 border-emerald-400 text-emerald-900 shadow-2xs'
+                          : 'bg-slate-50 border-line text-ink/60 hover:bg-slate-100'
+                      }`}
+                    >
+                      Foi Homologada
+                    </button>
+                  </div>
                 </div>
 
                 {/* Observações */}

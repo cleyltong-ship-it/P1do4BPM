@@ -15,8 +15,9 @@ import {
   Check, 
   Filter, 
   Download, 
-  Shield, 
-  Activity, 
+  Shield,
+  ShieldCheck,
+  Activity,
   ArrowRight,
   Info,
   CalendarCheck
@@ -45,6 +46,7 @@ export const GestaoDispensas: React.FC<GestaoDispensasProps> = ({
   const [searchTerm, setSearchTerm] = useState('');
   const [filterTipo, setFilterTipo] = useState<'TODOS' | 'LTS' | 'Dispensa Médica'>('TODOS');
   const [filterSituacao, setFilterSituacao] = useState<'TODOS' | 'Em Andamento' | 'Concluída' | 'Prevista'>('TODOS');
+  const [filterHomologacao, setFilterHomologacao] = useState<'TODOS' | 'HOMOLOGADA' | 'NAO_HOMOLOGADA'>('TODOS');
   const [isUploadModalOpen, setIsUploadModalOpen] = useState(false);
   const [isManualModalOpen, setIsManualModalOpen] = useState(false);
   const [editingItem, setEditingItem] = useState<DispensaMedicaLTS | null>(null);
@@ -89,12 +91,17 @@ export const GestaoDispensas: React.FC<GestaoDispensasProps> = ({
       ? Math.round(ativas.reduce((acc, curr) => acc + curr.diasAfastamento, 0) / ativas.length)
       : 0;
 
+    const totalNaoHomologadas = dispensas.filter(d => !d.homologada).length;
+    const totalHomologadas = dispensas.filter(d => Boolean(d.homologada)).length;
+
     return {
       totalAtivos: ativas.length,
       totalLTS,
       totalDispensa,
       proximosRetornos,
-      mediaDias
+      mediaDias,
+      totalNaoHomologadas,
+      totalHomologadas,
     };
   }, [dispensas]);
 
@@ -124,9 +131,17 @@ export const GestaoDispensas: React.FC<GestaoDispensasProps> = ({
         return false;
       }
 
+      // Filter Homologação
+      if (filterHomologacao === 'HOMOLOGADA' && !item.homologada) {
+        return false;
+      }
+      if (filterHomologacao === 'NAO_HOMOLOGADA' && item.homologada) {
+        return false;
+      }
+
       return true;
     });
-  }, [dispensas, searchTerm, filterTipo, filterSituacao]);
+  }, [dispensas, searchTerm, filterTipo, filterSituacao, filterHomologacao]);
 
   const handleEdit = (item: DispensaMedicaLTS) => {
     setEditingItem(item);
@@ -235,6 +250,63 @@ export const GestaoDispensas: React.FC<GestaoDispensasProps> = ({
         </div>
       </div>
 
+      {/* Alerta Geral de Homologação nas Dispensas Existentes */}
+      {dispensas.length > 0 && (
+        <div
+          className={`rounded-2xl border p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+            metrics.totalNaoHomologadas > 0
+              ? 'bg-amber-50 border-amber-300 text-amber-950'
+              : 'bg-emerald-50 border-emerald-200 text-emerald-950'
+          }`}
+        >
+          <div className="flex items-start sm:items-center gap-3">
+            <div
+              className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
+                metrics.totalNaoHomologadas > 0
+                  ? 'bg-amber-200/80 text-amber-900'
+                  : 'bg-emerald-200/80 text-emerald-800'
+              }`}
+            >
+              {metrics.totalNaoHomologadas > 0 ? (
+                <AlertTriangle size={18} />
+              ) : (
+                <ShieldCheck size={18} />
+              )}
+            </div>
+            <div>
+              <p className="text-xs font-bold">
+                {metrics.totalNaoHomologadas > 0
+                  ? `Alerta de Homologação: ${metrics.totalNaoHomologadas} dispensa(s) médica(s) / LTS NÃO foram homologadas`
+                  : 'Todas as dispensas médicas e LTS registradas foram homologadas'}
+              </p>
+              <p className="text-[11px] opacity-80 mt-0.5">
+                {metrics.totalHomologadas} homologada(s) · {metrics.totalNaoHomologadas} pendente(s) de homologação. Clique no selo da coluna Homologação para alternar o status.
+              </p>
+            </div>
+          </div>
+
+          {metrics.totalNaoHomologadas > 0 && (
+            <button
+              type="button"
+              onClick={() =>
+                setFilterHomologacao((prev) =>
+                  prev === 'NAO_HOMOLOGADA' ? 'TODOS' : 'NAO_HOMOLOGADA'
+                )
+              }
+              className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-colors cursor-pointer shrink-0 ${
+                filterHomologacao === 'NAO_HOMOLOGADA'
+                  ? 'bg-amber-900 text-white'
+                  : 'bg-white border border-amber-300 text-amber-900 hover:bg-amber-100'
+              }`}
+            >
+              {filterHomologacao === 'NAO_HOMOLOGADA'
+                ? 'Mostrar Todas'
+                : `Ver Não Homologadas (${metrics.totalNaoHomologadas})`}
+            </button>
+          )}
+        </div>
+      )}
+
       {/* Control Bar: Filters & Search */}
       <div className="bg-white p-4 sm:p-5 rounded-2xl border border-line shadow-xs flex flex-col lg:flex-row items-center justify-between gap-4">
         {/* Search */}
@@ -304,6 +376,33 @@ export const GestaoDispensas: React.FC<GestaoDispensasProps> = ({
               Concluídas
             </button>
           </div>
+
+          <div className="flex items-center p-1 bg-slate-100 rounded-xl border border-line text-xs">
+            <button
+              onClick={() => setFilterHomologacao('TODOS')}
+              className={`px-3 py-1 rounded-lg font-bold transition-all cursor-pointer ${
+                filterHomologacao === 'TODOS' ? 'bg-white text-ink shadow-xs' : 'text-ink/60 hover:text-ink'
+              }`}
+            >
+              Homologação: Todas
+            </button>
+            <button
+              onClick={() => setFilterHomologacao('HOMOLOGADA')}
+              className={`px-3 py-1 rounded-lg font-bold transition-all cursor-pointer ${
+                filterHomologacao === 'HOMOLOGADA' ? 'bg-emerald-700 text-white shadow-xs' : 'text-ink/60 hover:text-ink'
+              }`}
+            >
+              Homologadas
+            </button>
+            <button
+              onClick={() => setFilterHomologacao('NAO_HOMOLOGADA')}
+              className={`px-3 py-1 rounded-lg font-bold transition-all cursor-pointer ${
+                filterHomologacao === 'NAO_HOMOLOGADA' ? 'bg-amber-600 text-white shadow-xs' : 'text-ink/60 hover:text-ink'
+              }`}
+            >
+              Não Homologadas
+            </button>
+          </div>
         </div>
       </div>
 
@@ -335,6 +434,7 @@ export const GestaoDispensas: React.FC<GestaoDispensasProps> = ({
                   <th className="py-3 px-4">Período (Início &rarr; Término)</th>
                   <th className="py-3 px-4">CID</th>
                   <th className="py-3 px-4">Origem / Médico</th>
+                  <th className="py-3 px-4">Homologação</th>
                   <th className="py-3 px-4">Status & Retorno</th>
                   <th className="py-3 px-4 text-right">Ações</th>
                 </tr>
@@ -348,7 +448,7 @@ export const GestaoDispensas: React.FC<GestaoDispensasProps> = ({
                     <tr 
                       key={item.id}
                       className={`hover:bg-slate-50/70 transition-colors ${
-                        !isEmAndamento ? 'opacity-60 bg-slate-50/30' : ''
+                        !isEmAndamento ? 'bg-slate-50/40' : ''
                       }`}
                     >
                       {/* Militar */}
@@ -454,6 +554,38 @@ export const GestaoDispensas: React.FC<GestaoDispensasProps> = ({
                             )
                           )}
                         </div>
+                      </td>
+
+                      {/* Alerta de Homologação */}
+                      <td className="py-3.5 px-4">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onUpdateDispensa(item.id, { homologada: !item.homologada })
+                          }
+                          title={
+                            item.homologada
+                              ? 'Foi Homologada (clique para marcar como Não foi Homologada)'
+                              : 'Alerta: Não foi Homologada (clique para marcar como Foi Homologada)'
+                          }
+                          className={`inline-flex items-center gap-1.5 text-[11px] font-bold px-2.5 py-1 rounded-lg border transition-colors cursor-pointer whitespace-nowrap ${
+                            item.homologada
+                              ? 'bg-emerald-50 text-emerald-900 border-emerald-200 hover:bg-emerald-100'
+                              : 'bg-amber-50 text-amber-900 border-amber-300 hover:bg-amber-100'
+                          }`}
+                        >
+                          {item.homologada ? (
+                            <>
+                              <ShieldCheck size={13} className="text-emerald-700 shrink-0" />
+                              <span>Foi Homologada</span>
+                            </>
+                          ) : (
+                            <>
+                              <AlertTriangle size={13} className="text-amber-600 shrink-0" />
+                              <span>Não foi Homologada</span>
+                            </>
+                          )}
+                        </button>
                       </td>
 
                       {/* Status & Retorno */}

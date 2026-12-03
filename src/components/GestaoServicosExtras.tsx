@@ -1,13 +1,12 @@
-import React, { useState, useEffect } from 'react';
-import * as XLSX from 'xlsx';
+import React, { useState, useEffect, useRef } from 'react';
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
-import { 
-  FileUp, 
-  Users, 
-  Calendar, 
-  Clock, 
-  Search, 
+import {
+  FileUp,
+  Users,
+  Calendar,
+  Clock,
+  Search,
   AlertCircle,
   ShieldCheck,
   ArrowUpDown,
@@ -15,43 +14,49 @@ import {
   Brain,
   FileText,
   CalendarCheck,
-  Copy, 
-  Trash2, 
-  CheckSquare, 
-  ListOrdered, 
+  Copy,
+  Trash2,
+  CheckSquare,
+  ListOrdered,
   Check,
   CalendarPlus,
-  Database,
-  RefreshCw,
+  FileSpreadsheet,
+  Download,
+  ChevronDown,
+  ChevronUp,
+  Layers,
   Info,
-  X
+  X,
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { cn } from '../lib/utils';
 import { parseEscalaPDF } from '../lib/pdfParser';
 import { SoldierService, ScaleData } from '../types';
-import { 
-  fetchSpreadsheetData, 
-  addFutureExtraToSpreadsheet, 
-  loadLocalExtrasData, 
-  saveLocalExtrasData, 
+import {
+  parseExtrasExcelFile,
+  downloadExtrasTemplateExcel,
+  exportExtrasToExcel,
+  loadLocalExtrasData,
+  saveLocalExtrasData,
+  clearLocalExtrasData,
+  loadLastImportMeta,
+  saveLastImportMeta,
   recordFutureExtraLocal,
-  DEFAULT_APPS_SCRIPT_URL
-} from '../services/googleSheetsExtrasService';
-import { getEfetivo } from '../services/efetivoDatabase';
+  ExtrasImportMeta,
+} from '../services/extrasExcelService';
 import {
   subscribeExtrasRegistros,
   fsSyncExtrasRegistros,
+  fsReplaceExtrasRegistros,
 } from '../services/firestoreSyncService';
 import { uploadFileToFirebaseStorage } from '../services/firebaseStorageService';
 import { generateRelatorioExtrasPdf } from '../services/pdfReportService';
-import { GoogleSheetsConfigModal } from './GoogleSheetsConfigModal';
 import { AtribuirExtraFuturoModal } from './AtribuirExtraFuturoModal';
 
 const cleanName = (name: string): string => {
   return name
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "")
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
     .toUpperCase()
     .trim()
     .replace(/\s+/g, ' ');
@@ -67,23 +72,28 @@ export const GestaoServicosExtras: React.FC<GestaoServicosExtrasProps> = ({
   firebaseUserId,
 }) => {
   const [data, setData] = useState<SoldierService[]>(initialData);
-  const [fileName, setFileName] = useState<string | null>(null);
+  const [importMeta, setImportMeta] = useState<ExtrasImportMeta | null>(() => loadLastImportMeta());
+  const [importYear, setImportYear] = useState<number>(new Date().getFullYear());
+  const [isImportingExcel, setIsImportingExcel] = useState(false);
+  const [excelError, setExcelError] = useState<string | null>(null);
+  const [showImportGuidePanel, setShowImportGuidePanel] = useState(false);
+  const [confirmClearData, setConfirmClearData] = useState(false);
+
   const [searchTerm, setSearchTerm] = useState('');
-  const [filterExtraStatus, setFilterExtraStatus] = useState<'todos' | 'com_futuro' | 'sem_futuro' | 'sem_registro'>('todos');
+  const [filterExtraStatus, setFilterExtraStatus] = useState<
+    'todos' | 'com_futuro' | 'sem_futuro' | 'sem_registro'
+  >('todos');
   const [activeTab, setActiveTab] = useState<'ranking' | 'data' | 'pdf' | 'organizador'>('ranking');
   const [isHovering, setIsHovering] = useState(false);
   const [selectedSoldierNames, setSelectedSoldierNames] = useState<string[]>([]);
   const [copiedNotification, setCopiedNotification] = useState(false);
 
-  // Google Sheets API states
-  const [apiStatus, setApiStatus] = useState<'connected' | 'token_needed' | 'tab_needed' | 'error' | 'loading' | 'idle'>('idle');
-  const [apiMessage, setApiMessage] = useState<string | null>(null);
-  const [isConfigModalOpen, setIsConfigModalOpen] = useState(false);
   const [isAssignModalOpen, setIsAssignModalOpen] = useState(false);
   const [isSubmittingExtra, setIsSubmittingExtra] = useState(false);
-  const [toastNotification, setToastNotification] = useState<{ message: string; type: 'success' | 'warning' | 'error' } | null>(null);
-  const [isTabBannerDismissed, setIsTabBannerDismissed] = useState(false);
-  const [showTabTips, setShowTabTips] = useState(false);
+  const [toastNotification, setToastNotification] = useState<{
+    message: string;
+    type: 'success' | 'warning' | 'error';
+  } | null>(null);
 
   // PDF Scale States
   const [pdfData, setPdfData] = useState<ScaleData | null>(null);
@@ -92,40 +102,28 @@ export const GestaoServicosExtras: React.FC<GestaoServicosExtrasProps> = ({
   const [isAnalyzingPdf, setIsAnalyzingPdf] = useState(false);
   const [pdfError, setPdfError] = useState<string | null>(null);
 
-  // Load from Google Sheets API & Local Storage on mount
+  const excelInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Carrega backup local ao montar (sem seed automático ou API externa)
   useEffect(() => {
-    // 1. Try to load cached data from localStorage
     const cached = loadLocalExtrasData();
     if (cached && cached.length > 0) {
       setData(cached);
     } else if (initialData && initialData.length > 0) {
       setData(initialData);
-    } else {
-      // Seed with battalion military personnel from database so table is immediately usable
-      const defaultEfetivo = getEfetivo();
-      if (defaultEfetivo && defaultEfetivo.length > 0) {
-        const initialSoldiers: SoldierService[] = defaultEfetivo.map(m => ({
-          name: `${m.postoGraduacao} ${m.nomeGuerra || m.nomeCompleto}`,
-          lastService: null,
-          history: [],
-          allServices: [],
-          futureExtras: []
-        }));
-        setData(initialSoldiers);
-        saveLocalExtrasData(initialSoldiers);
-      }
     }
-
-    // 2. Fetch from Google Apps Script Spreadsheet API
-    syncWithGoogleSpreadsheet(false);
   }, []);
 
-  // Subscribe to Firestore extras_registros when signed in
+  // Sincronização em tempo real com Firestore (extras_registros)
   useEffect(() => {
     if (!firebaseUserId) return;
     const unsub = subscribeExtrasRegistros(firebaseUserId, (cloudItems) => {
       if (cloudItems.length === 0) return;
       setData((prev) => {
+        if (prev.length === 0) {
+          saveLocalExtrasData(cloudItems);
+          return cloudItems;
+        }
         const mergedMap = new Map<string, SoldierService>();
         prev.forEach((s) => mergedMap.set(cleanName(s.name), s));
         cloudItems.forEach((c) => {
@@ -141,7 +139,7 @@ export const GestaoServicosExtras: React.FC<GestaoServicosExtrasProps> = ({
             allD.sort((a, b) => a.getTime() - b.getTime());
             const mergedHistory = [...existing.history];
             c.history.forEach((h) => {
-              if (!mergedHistory.some((mh) => mh.original === h.original)) {
+              if (!mergedHistory.some((mh) => mh.original === h.original && mh.month === h.month && mh.day === h.day)) {
                 mergedHistory.push(h);
               }
             });
@@ -171,82 +169,6 @@ export const GestaoServicosExtras: React.FC<GestaoServicosExtrasProps> = ({
     return () => unsub();
   }, [firebaseUserId]);
 
-  // Sync function
-  const syncWithGoogleSpreadsheet = async (isManual = false) => {
-    setApiStatus('loading');
-    setApiMessage(null);
-    try {
-      const res = await fetchSpreadsheetData();
-      if (res.success && res.data && res.data.length > 0) {
-        let syncedSnapshot: SoldierService[] = [];
-        setData(prev => {
-          if (prev.length === 0) {
-            saveLocalExtrasData(res.data!);
-            syncedSnapshot = res.data!;
-            return res.data!;
-          }
-          // Merge fetched data with current local data
-          const mergedMap = new Map<string, SoldierService>();
-          prev.forEach(s => mergedMap.set(cleanName(s.name), s));
-          res.data!.forEach(incoming => {
-            const key = cleanName(incoming.name);
-            if (mergedMap.has(key)) {
-              const current = mergedMap.get(key)!;
-              const allD = [...current.allServices];
-              incoming.allServices.forEach(d => {
-                if (!allD.some(x => x.getTime() === d.getTime())) allD.push(d);
-              });
-              allD.sort((a, b) => a.getTime() - b.getTime());
-              mergedMap.set(key, {
-                ...current,
-                allServices: allD,
-                lastService: incoming.lastService || current.lastService,
-                history: [...current.history, ...incoming.history.filter(h => !current.history.some(ch => ch.original === h.original))],
-                futureExtras: [...(current.futureExtras || []), ...(incoming.futureExtras || []).filter(f => !(current.futureExtras || []).some(cf => cf.original === f.original))]
-              });
-            } else {
-              mergedMap.set(key, incoming);
-            }
-          });
-          const finalArr = Array.from(mergedMap.values());
-          saveLocalExtrasData(finalArr);
-          syncedSnapshot = finalArr;
-          return finalArr;
-        });
-        if (firebaseUserId && syncedSnapshot.length > 0) {
-          fsSyncExtrasRegistros(firebaseUserId, syncedSnapshot).catch((e) =>
-            console.warn('Sync extras Firestore:', e)
-          );
-        }
-        setApiStatus('connected');
-        if (isManual) {
-          showToast(`${res.data.length} militares e escalas sincronizados com a planilha Google!`, 'success');
-        }
-      } else if (res.isTokenNotConfigured) {
-        setApiStatus('token_needed');
-        setApiMessage('API_TOKEN não configurado no Apps Script');
-        if (isManual) {
-          showToast('A planilha retornou "API_TOKEN não configurado". Clique no botão da Planilha para instruções.', 'warning');
-        }
-      } else if (res.isSheetTabMissing) {
-        setApiStatus('tab_needed');
-        setApiMessage('Aba "Efetivo" não encontrada na planilha Google');
-        if (isManual) {
-          showToast('Chave validada! Renomeie a aba da sua planilha para "Efetivo" para carregar os dados.', 'warning');
-        }
-      } else {
-        setApiStatus('error');
-        setApiMessage(res.error || 'Falha na resposta da API');
-        if (isManual) {
-          showToast(res.error || 'Erro ao sincronizar com a planilha Google.', 'error');
-        }
-      }
-    } catch (err: any) {
-      setApiStatus('error');
-      setApiMessage(err.message || 'Erro de conexão');
-    }
-  };
-
   const showToast = (message: string, type: 'success' | 'warning' | 'error' = 'success') => {
     setToastNotification({ message, type });
     setTimeout(() => {
@@ -256,26 +178,24 @@ export const GestaoServicosExtras: React.FC<GestaoServicosExtrasProps> = ({
 
   // Toggle selection of military person
   const toggleSelectSoldier = (name: string) => {
-    setSelectedSoldierNames(prev => {
+    setSelectedSoldierNames((prev) => {
       const clean = cleanName(name);
-      const exists = prev.some(p => cleanName(p) === clean);
+      const exists = prev.some((p) => cleanName(p) === clean);
       if (exists) {
-        return prev.filter(p => cleanName(p) !== clean);
-      } else {
-        return [...prev, name];
+        return prev.filter((p) => cleanName(p) !== clean);
       }
+      return [...prev, name];
     });
   };
 
-  // Select all visible soldiers in the active tab
   const handleSelectAllVisible = () => {
     if (activeTab === 'ranking' || activeTab === 'data') {
       const list = activeTab === 'ranking' ? rankingData : filteredData;
-      const allNames = list.map(s => s.name);
-      setSelectedSoldierNames(prev => {
+      const allNames = list.map((s) => s.name);
+      setSelectedSoldierNames((prev) => {
         const merged = [...prev];
-        allNames.forEach(n => {
-          if (!merged.some(m => cleanName(m) === cleanName(n))) {
+        allNames.forEach((n) => {
+          if (!merged.some((m) => cleanName(m) === cleanName(n))) {
             merged.push(n);
           }
         });
@@ -283,11 +203,11 @@ export const GestaoServicosExtras: React.FC<GestaoServicosExtrasProps> = ({
       });
     } else if (activeTab === 'pdf') {
       const available = getAvailableSoldiers();
-      const allNames = available.map(s => s.name);
-      setSelectedSoldierNames(prev => {
+      const allNames = available.map((s) => s.name);
+      setSelectedSoldierNames((prev) => {
         const merged = [...prev];
-        allNames.forEach(n => {
-          if (!merged.some(m => cleanName(m) === cleanName(n))) {
+        allNames.forEach((n) => {
+          if (!merged.some((m) => cleanName(m) === cleanName(n))) {
             merged.push(n);
           }
         });
@@ -296,59 +216,64 @@ export const GestaoServicosExtras: React.FC<GestaoServicosExtrasProps> = ({
     }
   };
 
-  // Deselect all visible soldiers in the active tab
   const handleDeselectAllVisible = () => {
     if (activeTab === 'ranking' || activeTab === 'data') {
       const list = activeTab === 'ranking' ? rankingData : filteredData;
-      const cleanList = list.map(s => cleanName(s.name));
-      setSelectedSoldierNames(prev => prev.filter(p => !cleanList.includes(cleanName(p))));
+      const cleanList = list.map((s) => cleanName(s.name));
+      setSelectedSoldierNames((prev) => prev.filter((p) => !cleanList.includes(cleanName(p))));
     } else if (activeTab === 'pdf') {
       const available = getAvailableSoldiers();
-      const cleanList = available.map(s => cleanName(s.name));
-      setSelectedSoldierNames(prev => prev.filter(p => !cleanList.includes(cleanName(p))));
+      const cleanList = available.map((s) => cleanName(s.name));
+      setSelectedSoldierNames((prev) => prev.filter((p) => !cleanList.includes(cleanName(p))));
     } else {
       setSelectedSoldierNames([]);
     }
   };
 
-  // Helper to obtain selected military workers, matching Excel and PDF data, sorted by longest to shortest time since last duty
   const getSelectedSoldiersOrdered = () => {
-    const allNamesMap = new Map<string, { 
-      name: string; 
-      lastService: Date | null; 
-      history: typeof data[0]['history']; 
-      futureExtras?: typeof data[0]['futureExtras'];
-      rawName: string 
-    }>();
+    const allNamesMap = new Map<
+      string,
+      {
+        name: string;
+        lastService: Date | null;
+        history: SoldierService['history'];
+        futureExtras?: SoldierService['futureExtras'];
+        rawName: string;
+      }
+    >();
 
-    // Load from Excel / API data
-    data.forEach(s => {
+    data.forEach((s) => {
       const clean = cleanName(s.name);
       allNamesMap.set(clean, {
         name: s.name,
         lastService: s.lastService,
         history: s.history,
         futureExtras: s.futureExtras,
-        rawName: s.name
+        rawName: s.name,
       });
     });
 
-    // Merge or look up from PDF data
     if (pdfData) {
-      pdfData.soldiers.forEach(s => {
+      pdfData.soldiers.forEach((s) => {
         const clean = cleanName(s.name);
         if (!allNamesMap.has(clean)) {
-          const excelInfo = data.find(ed => {
+          const excelInfo = data.find((ed) => {
             const normalizedExcelName = cleanName(ed.name);
-            if (normalizedExcelName === clean || normalizedExcelName.includes(clean) || clean.includes(normalizedExcelName)) return true;
-            
-            const pdfWords = clean.split(/[\s\.]+/).filter(w => w.length >= 2);
-            const excelWords = normalizedExcelName.split(/[\s\.]+/).filter(w => w.length >= 2);
+            if (
+              normalizedExcelName === clean ||
+              normalizedExcelName.includes(clean) ||
+              clean.includes(normalizedExcelName)
+            ) {
+              return true;
+            }
+            const pdfWords = clean.split(/[\s\.]+/).filter((w) => w.length >= 2);
+            const excelWords = normalizedExcelName.split(/[\s\.]+/).filter((w) => w.length >= 2);
             if (pdfWords.length === 0 || excelWords.length === 0) return false;
-            
-            const common = pdfWords.filter(w => excelWords.includes(w));
+            const common = pdfWords.filter((w) => excelWords.includes(w));
             if (common.length >= 2) return true;
-            if (common.length === 1 && common[0].length >= 4 && (pdfWords.length === 1 || excelWords.length === 1)) return true;
+            if (common.length === 1 && common[0].length >= 4 && (pdfWords.length === 1 || excelWords.length === 1)) {
+              return true;
+            }
             return false;
           });
 
@@ -357,7 +282,7 @@ export const GestaoServicosExtras: React.FC<GestaoServicosExtrasProps> = ({
             lastService: excelInfo?.lastService || null,
             history: excelInfo?.history || [],
             futureExtras: excelInfo?.futureExtras || [],
-            rawName: s.name
+            rawName: s.name,
           });
         } else {
           const existing = allNamesMap.get(clean)!;
@@ -368,15 +293,17 @@ export const GestaoServicosExtras: React.FC<GestaoServicosExtrasProps> = ({
       });
     }
 
-    const selectedList = selectedSoldierNames.map(selName => {
+    const selectedList = selectedSoldierNames.map((selName) => {
       const cleanSel = cleanName(selName);
-      return allNamesMap.get(cleanSel) || {
-        name: selName,
-        lastService: null,
-        history: [],
-        futureExtras: [],
-        rawName: selName
-      };
+      return (
+        allNamesMap.get(cleanSel) || {
+          name: selName,
+          lastService: null,
+          history: [],
+          futureExtras: [],
+          rawName: selName,
+        }
+      );
     });
 
     return selectedList.sort((a, b) => {
@@ -387,35 +314,32 @@ export const GestaoServicosExtras: React.FC<GestaoServicosExtrasProps> = ({
     });
   };
 
-  // Determine target soldiers for assigning future extra
   const getTargetSoldiersForAssignment = (): { name: string; rank?: string }[] => {
     if (selectedSoldierNames.length > 0) {
-      return selectedSoldierNames.map(name => ({ name }));
+      return selectedSoldierNames.map((name) => ({ name }));
     }
     if (activeTab === 'organizador') {
-      return getSelectedSoldiersOrdered().map(s => ({ name: s.name }));
+      return getSelectedSoldiersOrdered().map((s) => ({ name: s.name }));
     }
     if (activeTab === 'pdf') {
-      return getAvailableSoldiers().map(s => ({ name: s.name, rank: s.rank }));
+      return getAvailableSoldiers().map((s) => ({ name: s.name, rank: s.rank }));
     }
     if (activeTab === 'ranking') {
-      return rankingData.map(s => ({ name: s.name }));
+      return rankingData.map((s) => ({ name: s.name }));
     }
-    return filteredData.map(s => ({ name: s.name }));
+    return filteredData.map((s) => ({ name: s.name }));
   };
 
-  // Core handler: Assign future extra date to filtered/selected soldiers & automatically write to spreadsheet via API
+  // Atribuir extra futuro: grava localmente + sincroniza no Firestore
   const handleAssignFutureExtra = async (futureDate: Date, note: string) => {
     setIsSubmittingExtra(true);
     try {
       const targetSoldiers = getTargetSoldiersForAssignment();
       if (targetSoldiers.length === 0) {
-        throw new Error("Nenhum militar selecionado ou filtrado para receber a data de extra.");
+        throw new Error('Nenhum militar selecionado ou filtrado para receber a data de extra.');
       }
 
-      const soldierNames = targetSoldiers.map(s => s.name);
-
-      // 1. Immediately update local state and localStorage
+      const soldierNames = targetSoldiers.map((s) => s.name);
       const updated = recordFutureExtraLocal(data, soldierNames, futureDate, note);
       setData(updated);
 
@@ -425,23 +349,15 @@ export const GestaoServicosExtras: React.FC<GestaoServicosExtrasProps> = ({
         await fsSyncExtrasRegistros(firebaseUserId, affected);
       }
 
-      const formattedDate = futureDate.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit', year: 'numeric' });
-
-      // 2. Automatically sync to Google Spreadsheet API
-      const apiRes = await addFutureExtraToSpreadsheet(targetSoldiers, futureDate, note);
-
-      if (apiRes.success) {
-        showToast(`Data ${formattedDate} atribuída a ${targetSoldiers.length} militar(es) e salva na planilha com sucesso!`, 'success');
-        setApiStatus('connected');
-      } else if (apiRes.isTokenNotConfigured) {
-        showToast(`Data ${formattedDate} atribuída com sucesso! Para gravar na planilha Google, configure API_TOKEN no Apps Script.`, 'warning');
-        setApiStatus('token_needed');
-        setApiMessage(apiRes.error || 'API_TOKEN não configurado.');
-      } else {
-        showToast(`Data ${formattedDate} atribuída localmente. Aviso da planilha: ${apiRes.error}`, 'warning');
-        setApiStatus('error');
-        setApiMessage(apiRes.error || 'Erro na API');
-      }
+      const formattedDate = futureDate.toLocaleDateString('pt-BR', {
+        day: '2-digit',
+        month: '2-digit',
+        year: 'numeric',
+      });
+      showToast(
+        `Data ${formattedDate} atribuída a ${targetSoldiers.length} militar(es) e salva na nuvem!`,
+        'success'
+      );
     } catch (err: any) {
       console.error('Error in handleAssignFutureExtra:', err);
       showToast(err.message || 'Erro ao atribuir data futura de extra.', 'error');
@@ -455,14 +371,17 @@ export const GestaoServicosExtras: React.FC<GestaoServicosExtrasProps> = ({
     if (list.length === 0) return;
 
     const header = `📋 *ESCALA EXTRA - LISTA DE MILITARES SELECIONADOS*\n*Ordenados por maior tempo sem serviço extra:*\n\n`;
-    const body = list.map((s, index) => {
-      const daysText = getTimeAgo(s.lastService);
-      const dateText = formatDate(s.lastService);
-      const futureText = (s.futureExtras && s.futureExtras.length > 0) 
-        ? `\n   📅 Extra Agendado: ${s.futureExtras[0].original}` 
-        : '';
-      return `*${index + 1}º* - ${s.name}\n   ⏱️ Tempo: ${daysText} | Último extra: ${dateText}${futureText}`;
-    }).join('\n\n');
+    const body = list
+      .map((s, index) => {
+        const daysText = getTimeAgo(s.lastService);
+        const dateText = formatDate(s.lastService);
+        const futureText =
+          s.futureExtras && s.futureExtras.length > 0
+            ? `\n   📅 Extra Agendado: ${s.futureExtras[0].original}`
+            : '';
+        return `*${index + 1}º* - ${s.name}\n   ⏱️ Tempo: ${daysText} | Último extra: ${dateText}${futureText}`;
+      })
+      .join('\n\n');
 
     const fullText = `${header}${body}\n\n_Gerado pelo Sistema de Escala 4º BPM_`;
     navigator.clipboard.writeText(fullText);
@@ -472,12 +391,70 @@ export const GestaoServicosExtras: React.FC<GestaoServicosExtrasProps> = ({
 
   const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file) return;
-    processFile(file);
+    processExcelFile(file);
+  };
+
+  const processExcelFile = async (file: File) => {
+    setIsImportingExcel(true);
+    setExcelError(null);
+    try {
+      const result = await parseExtrasExcelFile(file, importYear);
+      setData(result.soldiers);
+      saveLocalExtrasData(result.soldiers);
+
+      const meta: ExtrasImportMeta = {
+        fileName: file.name,
+        importedAtIso: new Date().toISOString(),
+        sheetsProcessed: result.sheetsProcessed,
+        totalMilitares: result.soldiers.length,
+        totalDatas: result.totalDatesParsed,
+      };
+      setImportMeta(meta);
+      saveLastImportMeta(meta);
+      setSelectedSoldierNames([]);
+      setShowImportGuidePanel(false);
+
+      if (firebaseUserId) {
+        uploadFileToFirebaseStorage(file, 'extras').catch((err) =>
+          console.warn('Storage upload extras:', err)
+        );
+        await fsReplaceExtrasRegistros(firebaseUserId, result.soldiers);
+      }
+
+      showToast(
+        `${result.soldiers.length} militares e ${result.totalDatesParsed} registros importados de ${result.sheetsProcessed.join(', ')}!`,
+        'success'
+      );
+    } catch (err: any) {
+      const msg = err instanceof Error ? err.message : 'Erro ao processar a planilha Excel.';
+      setExcelError(msg);
+      showToast(msg, 'error');
+    } finally {
+      setIsImportingExcel(false);
+    }
+  };
+
+  const handleClearExtrasData = async () => {
+    setData([]);
+    setImportMeta(null);
+    setSelectedSoldierNames([]);
+    setConfirmClearData(false);
+    clearLocalExtrasData();
+    if (firebaseUserId) {
+      try {
+        await fsReplaceExtrasRegistros(firebaseUserId, []);
+      } catch (err) {
+        console.warn('Erro ao limpar extras no Firestore:', err);
+      }
+    }
+    showToast('Dados da Escala Extra removidos. Importe uma nova planilha Excel quando desejar.', 'success');
   };
 
   const handlePdfUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file) return;
     setIsAnalyzingPdf(true);
     setPdfError(null);
@@ -487,13 +464,14 @@ export const GestaoServicosExtras: React.FC<GestaoServicosExtrasProps> = ({
     try {
       const result = await parseEscalaPDF(file);
       if (!result || !result.soldiers || result.soldiers.length === 0) {
-        throw new Error("Nenhum dado militar encontrado no PDF. Verifique se o arquivo contém as informações dos militares e se está no formato correto da escala mensal.");
+        throw new Error(
+          'Nenhum dado militar encontrado no PDF. Verifique se o arquivo contém as informações dos militares e se está no formato correto da escala mensal.'
+        );
       }
       setPdfData(result);
       setPdfError(null);
       setActiveTab('pdf');
-      const currentDay = new Date().getDate();
-      setTargetDate(currentDay);
+      setTargetDate(new Date().getDate());
 
       const uploadRes = await storagePromise;
       if (uploadRes) {
@@ -504,8 +482,8 @@ export const GestaoServicosExtras: React.FC<GestaoServicosExtrasProps> = ({
         }
       }
     } catch (error) {
-      console.error("PDF Parsing error:", error);
-      const msg = error instanceof Error ? error.message : "Erro desconhecido ao ler o PDF.";
+      console.error('PDF Parsing error:', error);
+      const msg = error instanceof Error ? error.message : 'Erro desconhecido ao ler o PDF.';
       setPdfError(msg);
       showToast(`Erro ao processar PDF: ${msg}`, 'error');
     } finally {
@@ -517,157 +495,33 @@ export const GestaoServicosExtras: React.FC<GestaoServicosExtrasProps> = ({
     e.preventDefault();
     setIsHovering(false);
     const file = e.dataTransfer.files?.[0];
-    if (file) {
-      if (file.name.toLowerCase().endsWith('.pdf')) {
-        const mockEvent = { target: { files: [file] } } as any;
-        handlePdfUpload(mockEvent);
-      } else {
-        processFile(file);
-      }
+    if (!file) return;
+    if (file.name.toLowerCase().endsWith('.pdf')) {
+      const mockEvent = { target: { files: [file], value: '' } } as unknown as React.ChangeEvent<HTMLInputElement>;
+      handlePdfUpload(mockEvent);
+    } else if (/\.(xlsx|xls|xlsm)$/i.test(file.name)) {
+      processExcelFile(file);
+    } else {
+      showToast('Formato não suportado. Envie uma planilha Excel (.xlsx / .xls) ou escala em PDF.', 'error');
     }
   };
 
-  const processFile = (file: File) => {
-    setFileName(file.name);
-    if (firebaseUserId) {
-      uploadFileToFirebaseStorage(file, 'extras').then((uploadRes) => {
-        if (!uploadRes.success && uploadRes.error) {
-          showToast(`Aviso do Firebase Storage: ${uploadRes.error}`, 'warning');
-        }
-      });
-    }
-    const reader = new FileReader();
-    reader.onload = (evt) => {
-      const bstr = evt.target?.result;
-      const wb = XLSX.read(bstr, { type: 'binary', cellDates: true });
-      const wsname = wb.SheetNames[0];
-      const ws = wb.Sheets[wsname];
-      
-      const rows = XLSX.utils.sheet_to_json(ws, { header: 1 }) as any[][];
-      const parsedData: SoldierService[] = [];
-      const currentYear = new Date().getFullYear();
-
-      const headers = rows[0] as any[] || [];
-      const monthNamesLong = ['JANEIRO', 'FEVEREIRO', 'MARÇO', 'ABRIL', 'MAIO', 'JUNHO', 'JULHO', 'AGOSTO', 'SETEMBRO', 'OUTUBRO', 'NOVEMBRO', 'DEZEMBRO'];
-      const monthNamesShort = ['JAN', 'FEV', 'MAR', 'ABR', 'MAI', 'JUN', 'JUL', 'AGO', 'SET', 'OUT', 'NOV', 'DEZ'];
-      
-      const columnMonthMap: Record<number, number> = {};
-      headers.forEach((h, i) => {
-        if (!h) return;
-        const headerStr = String(h).toUpperCase();
-        monthNamesLong.forEach((m, idx) => {
-          if (headerStr.includes(m) || headerStr.includes(monthNamesShort[idx])) {
-            columnMonthMap[i] = idx + 1;
-          }
-        });
-      });
-
-      rows.forEach((row, rowIndex) => {
-        if (rowIndex < 1) return;
-
-        const name = row[1];
-        if (!name || typeof name !== 'string' || name.toUpperCase() === 'NOME' || name.toUpperCase().includes('MILITAR')) return;
-
-        const services: Date[] = [];
-        const history: { day: number; month: number; original: string }[] = [];
-
-        for (let i = 2; i < row.length; i++) {
-          const cellValue = row[i];
-          if (!cellValue) continue;
-
-          if (cellValue instanceof Date) {
-            if (!isNaN(cellValue.getTime())) {
-              services.push(cellValue);
-              history.push({ 
-                day: cellValue.getDate(), 
-                month: cellValue.getMonth() + 1, 
-                original: cellValue.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' }) 
-              });
-              continue;
-            }
-          }
-
-          const cellStr = String(cellValue);
-          const parts = cellStr.split(/[,;\s]+/).filter(Boolean);
-
-          parts.forEach(part => {
-            let day: number | null = null;
-            let month: number | null = null;
-
-            const numericMatch = part.match(/(\d{1,2})\D(\d{1,2})/);
-            if (numericMatch) {
-              day = parseInt(numericMatch[1]);
-              month = parseInt(numericMatch[2]);
-            } else {
-              const monthNameMatch = part.match(/(\d{1,2})\D([A-Z]{3,})/i);
-              if (monthNameMatch) {
-                day = parseInt(monthNameMatch[1]);
-                const mName = monthNameMatch[2].toUpperCase();
-                const mIndex = monthNamesLong.findIndex(m => m.startsWith(mName));
-                if (mIndex !== -1) month = mIndex + 1;
-                else {
-                  const sIndex = monthNamesShort.findIndex(m => m === mName.substring(0,3));
-                  if (sIndex !== -1) month = sIndex + 1;
-                }
-              } else if (/^\d{1,2}$/.test(part) && columnMonthMap[i]) {
-                day = parseInt(part);
-                month = columnMonthMap[i];
-              }
-            }
-
-            if (day !== null && month !== null && day >= 1 && day <= 31 && month >= 1 && month <= 12) {
-              try {
-                const date = new Date(currentYear, month - 1, day);
-                if (!isNaN(date.getTime())) {
-                  if (!services.some(s => s.getTime() === date.getTime())) {
-                    services.push(date);
-                    history.push({ day, month, original: part });
-                  }
-                }
-              } catch (e) {
-                console.error("Invalid date part:", part);
-              }
-            }
-          });
-        }
-
-        const lastService = services.length > 0 
-          ? new Date(Math.max(...services.map(d => d.getTime()))) 
-          : null;
-
-        parsedData.push({
-          name: name.trim(),
-          lastService,
-          history: history.sort((a, b) => (a.month * 100 + a.day) - (b.month * 100 + b.day)),
-          allServices: services.sort((a,b) => a.getTime() - b.getTime()),
-          futureExtras: []
-        });
-      });
-
-      setData(parsedData);
-      saveLocalExtrasData(parsedData);
-      if (firebaseUserId && parsedData.length > 0) {
-        fsSyncExtrasRegistros(firebaseUserId, parsedData).catch((e) =>
-          console.warn('Sync excel extras Firestore:', e)
-        );
-      }
-      showToast(`${parsedData.length} militares carregados da planilha Excel!`, 'success');
-    };
-    reader.readAsBinaryString(file);
-  };
-
-  // Filter military personnel based on search term and extra status
-  const filteredData = data.filter(s => {
+  // Filtros
+  const filteredData = data.filter((s) => {
     const matchesSearch = s.name.toLowerCase().includes(searchTerm.toLowerCase());
     if (!matchesSearch) return false;
 
     if (filterExtraStatus === 'com_futuro') {
-      return (s.futureExtras && s.futureExtras.length > 0) || 
-        (s.history && s.history.some(h => h.isFuture));
+      return (
+        (s.futureExtras && s.futureExtras.length > 0) ||
+        (s.history && s.history.some((h) => h.isFuture))
+      );
     }
     if (filterExtraStatus === 'sem_futuro') {
-      return (!s.futureExtras || s.futureExtras.length === 0) &&
-        (!s.history || !s.history.some(h => h.isFuture));
+      return (
+        (!s.futureExtras || s.futureExtras.length === 0) &&
+        (!s.history || !s.history.some((h) => h.isFuture))
+      );
     }
     if (filterExtraStatus === 'sem_registro') {
       return !s.lastService && (!s.history || s.history.length === 0);
@@ -691,18 +545,19 @@ export const GestaoServicosExtras: React.FC<GestaoServicosExtrasProps> = ({
     if (!date) return 'S/ Registro';
     const diff = new Date().getTime() - date.getTime();
     const days = Math.floor(diff / (1000 * 60 * 60 * 24));
-    if (days < 0) return 'Futuro'; 
+    if (days < 0) return 'Futuro';
     if (days === 0) return 'Hoje';
     if (days === 1) return 'Ontem';
     return `há ${days} dias`;
   };
 
   const exportToPDF = async () => {
-    let tableData = [];
-    
+    let tableData: SoldierService[] = [];
+
     if (activeTab === 'ranking') tableData = rankingData;
-    else if (activeTab === 'data') tableData = [...filteredData].sort((a,b) => a.name.localeCompare(b.name));
-    else if (activeTab === 'organizador') {
+    else if (activeTab === 'data') {
+      tableData = [...filteredData].sort((a, b) => a.name.localeCompare(b.name));
+    } else if (activeTab === 'organizador') {
       const selectedList = getSelectedSoldiersOrdered();
       if (selectedList.length > 0) {
         const doc = new jsPDF();
@@ -714,16 +569,11 @@ export const GestaoServicosExtras: React.FC<GestaoServicosExtrasProps> = ({
         doc.text(`Total de Militares Selecionados: ${selectedList.length}`, 14, 35);
 
         const rows = selectedList.map((s, index) => {
-          const futureStr = s.futureExtras && s.futureExtras.length > 0 
-            ? s.futureExtras.map(f => f.original).join(', ') 
-            : 'Nenhum';
-          return [
-            index + 1,
-            s.name,
-            formatDate(s.lastService),
-            getTimeAgo(s.lastService),
-            futureStr
-          ];
+          const futureStr =
+            s.futureExtras && s.futureExtras.length > 0
+              ? s.futureExtras.map((f) => f.original).join(', ')
+              : 'Nenhum';
+          return [index + 1, s.name, formatDate(s.lastService), getTimeAgo(s.lastService), futureStr];
         });
 
         autoTable(doc, {
@@ -734,26 +584,25 @@ export const GestaoServicosExtras: React.FC<GestaoServicosExtrasProps> = ({
           headStyles: { fillColor: [217, 119, 6], textColor: [255, 255, 255], fontStyle: 'bold' },
         });
 
-        doc.save(`Fila_Extras_Militar.pdf`);
+        doc.save('Fila_Extras_Militar.pdf');
         return;
       }
       tableData = rankingData;
-    }
-    else if (activeTab === 'pdf' && pdfData) {
+    } else if (activeTab === 'pdf' && pdfData) {
       const available = getAvailableSoldiers();
       const doc2 = new jsPDF();
       doc2.setFontSize(18);
       doc2.text(`Disponibilidade para Extra - Dia ${targetDate}`, 14, 22);
       doc2.setFontSize(10);
       doc2.text(`Escala Analisada: ${pdfData.monthYear}`, 14, 30);
-      
-      const rows = available.map(s => [s.rank, s.name, `Grupo ${s.group}`]);
+
+      const rows = available.map((s) => [s.rank, s.name, `Grupo ${s.group}`]);
       autoTable(doc2, {
         startY: 35,
         head: [['Posto/Grad', 'Militar', 'Grupo']],
         body: rows,
         theme: 'striped',
-        headStyles: { fillColor: [20, 40, 20] }
+        headStyles: { fillColor: [20, 40, 20] },
       });
       doc2.save(`Disponibilidade_Extra_Dia_${targetDate}.pdf`);
       return;
@@ -764,62 +613,78 @@ export const GestaoServicosExtras: React.FC<GestaoServicosExtrasProps> = ({
 
     await generateRelatorioExtrasPdf(
       tableData,
-      `Visão: ${activeTab === 'ranking' ? 'Ranking de Antiguidade' : 'Lista Completa'} • Documento: ${fileName || 'Escala Geral'} • Total: ${tableData.length} militares`
+      `Visão: ${activeTab === 'ranking' ? 'Ranking de Antiguidade' : 'Lista Completa'} • Planilha: ${importMeta?.fileName || 'Escala Extra'} • Total: ${tableData.length} militares`
     );
   };
 
   const getAvailableSoldiers = () => {
     if (!pdfData) return [];
-    
-    const busySoloGroups = new Set([
-      pdfData.assignments.find(a => a.day === targetDate && a.type === 'SOLO')?.dayShift,
-      pdfData.assignments.find(a => a.day === targetDate && a.type === 'SOLO')?.nightShift,
-      pdfData.assignments.find(a => a.day === targetDate - 1 && a.type === 'SOLO')?.nightShift
-    ].filter(Boolean));
 
-    const busyFTGroups = new Set([
-      pdfData.assignments.find(a => a.day === targetDate && a.type === 'FT')?.dayShift,
-      pdfData.assignments.find(a => a.day === targetDate - 1 && a.type === 'FT')?.dayShift
-    ].filter(Boolean));
+    const busySoloGroups = new Set(
+      [
+        pdfData.assignments.find((a) => a.day === targetDate && a.type === 'SOLO')?.dayShift,
+        pdfData.assignments.find((a) => a.day === targetDate && a.type === 'SOLO')?.nightShift,
+        pdfData.assignments.find((a) => a.day === targetDate - 1 && a.type === 'SOLO')?.nightShift,
+      ].filter(Boolean)
+    );
 
-    const busy24HGroups = new Set([
-      pdfData.assignments.find(a => a.day === targetDate && a.type === '24H')?.dayShift,
-      pdfData.assignments.find(a => a.day === targetDate - 1 && a.type === '24H')?.dayShift
-    ].filter(Boolean));
+    const busyFTGroups = new Set(
+      [
+        pdfData.assignments.find((a) => a.day === targetDate && a.type === 'FT')?.dayShift,
+        pdfData.assignments.find((a) => a.day === targetDate - 1 && a.type === 'FT')?.dayShift,
+      ].filter(Boolean)
+    );
+
+    const busy24HGroups = new Set(
+      [
+        pdfData.assignments.find((a) => a.day === targetDate && a.type === '24H')?.dayShift,
+        pdfData.assignments.find((a) => a.day === targetDate - 1 && a.type === '24H')?.dayShift,
+      ].filter(Boolean)
+    );
 
     const available = pdfData.soldiers
-      .filter(s => pdfSubTab === 'GERAL' ? true : s.type === pdfSubTab)
-      .filter(s => {
+      .filter((s) => (pdfSubTab === 'GERAL' ? true : s.type === pdfSubTab))
+      .filter((s) => {
         if (s.type === 'SOLO') return !busySoloGroups.has(s.group);
         if (s.type === 'FT') return !busyFTGroups.has(s.group);
         if (s.type === '24H') return !busy24HGroups.has(s.group);
         if (s.type === 'ADMIN') return true;
         return true;
       })
-      .map(s => {
+      .map((s) => {
         let isApto = false;
         if (s.type === 'SOLO') {
-          isApto = pdfData.assignments.find(a => a.day === targetDate - 1 && a.type === 'SOLO')?.dayShift === s.group;
+          isApto =
+            pdfData.assignments.find((a) => a.day === targetDate - 1 && a.type === 'SOLO')
+              ?.dayShift === s.group;
         } else if (s.type === 'FT') {
-          isApto = pdfData.assignments.find(a => a.day === targetDate - 2 && a.type === 'FT')?.dayShift === s.group;
+          isApto =
+            pdfData.assignments.find((a) => a.day === targetDate - 2 && a.type === 'FT')
+              ?.dayShift === s.group;
         } else if (s.type === '24H') {
-          isApto = pdfData.assignments.find(a => a.day === targetDate - 2 && a.type === '24H')?.dayShift === s.group;
+          isApto =
+            pdfData.assignments.find((a) => a.day === targetDate - 2 && a.type === '24H')
+              ?.dayShift === s.group;
         } else if (s.type === 'ADMIN') {
           isApto = true;
         }
 
         const normalizedPdfName = cleanName(s.name);
-        const excelInfo = data.find(ed => {
+        const excelInfo = data.find((ed) => {
           const normalizedExcelName = cleanName(ed.name);
-          if (normalizedExcelName === normalizedPdfName || 
-              normalizedExcelName.includes(normalizedPdfName) || 
-              normalizedPdfName.includes(normalizedExcelName)) return true;
-          
-          const pdfWords = normalizedPdfName.split(/[\s\.]+/).filter(w => w.length >= 2);
-          const excelWords = normalizedExcelName.split(/[\s\.]+/).filter(w => w.length >= 2);
+          if (
+            normalizedExcelName === normalizedPdfName ||
+            normalizedExcelName.includes(normalizedPdfName) ||
+            normalizedPdfName.includes(normalizedExcelName)
+          ) {
+            return true;
+          }
+
+          const pdfWords = normalizedPdfName.split(/[\s\.]+/).filter((w) => w.length >= 2);
+          const excelWords = normalizedExcelName.split(/[\s\.]+/).filter((w) => w.length >= 2);
           if (pdfWords.length === 0 || excelWords.length === 0) return false;
 
-          const common = pdfWords.filter(w => excelWords.includes(w));
+          const common = pdfWords.filter((w) => excelWords.includes(w));
           if (common.length >= 2) return true;
           if (common.length === 1) {
             const isSignificantMatch = common[0].length >= 4;
@@ -835,14 +700,14 @@ export const GestaoServicosExtras: React.FC<GestaoServicosExtrasProps> = ({
           workedDayYesterday: isApto,
           lastExtra: excelInfo?.lastService || null,
           history: excelInfo?.history || [],
-          futureExtras: excelInfo?.futureExtras || []
+          futureExtras: excelInfo?.futureExtras || [],
         };
       });
 
     return available.sort((a, b) => {
       if (a.workedDayYesterday && !b.workedDayYesterday) return -1;
       if (!a.workedDayYesterday && b.workedDayYesterday) return 1;
-      
+
       if (!a.lastExtra && !b.lastExtra) return a.name.localeCompare(b.name);
       if (!a.lastExtra) return -1;
       if (!b.lastExtra) return 1;
@@ -850,8 +715,295 @@ export const GestaoServicosExtras: React.FC<GestaoServicosExtrasProps> = ({
     });
   };
 
+  // Painel reutilizável de Importação Excel + Guia Oficial de Distribuição das Abas
+  const renderExcelImportAndGuidePanel = (isEmbeddedToggle = false) => (
+    <div
+      className={cn(
+        'bg-white rounded-2xl border shadow-xs overflow-hidden transition-all',
+        isHovering ? 'border-emerald-500 ring-2 ring-emerald-500/20' : 'border-slate-200/80'
+      )}
+      onDragOver={(e) => {
+        e.preventDefault();
+        setIsHovering(true);
+      }}
+      onDragLeave={() => setIsHovering(false)}
+      onDrop={onDrop}
+    >
+      {/* Dropzone & Upload Controls */}
+      <div className="p-6 sm:p-8 border-b border-slate-200/80 bg-gradient-to-br from-slate-50/70 via-white to-emerald-50/30">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-5">
+          <div className="flex items-start gap-4">
+            <div className="w-14 h-14 rounded-2xl bg-emerald-950 text-white flex items-center justify-center shrink-0 shadow-xs">
+              <FileSpreadsheet size={28} />
+            </div>
+            <div>
+              <div className="flex items-center gap-2 flex-wrap">
+                <h3 className="text-base sm:text-lg font-bold text-slate-900">
+                  Importar Planilha Excel da Escala Extra
+                </h3>
+                <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded-md bg-emerald-100 text-emerald-800">
+                  .xlsx / .xls
+                </span>
+              </div>
+              <p className="text-xs text-slate-600 mt-1 max-w-2xl leading-relaxed">
+                Envie ou arraste sua planilha Excel para alimentar a fila de prioridades e o histórico mensal de extras.
+                Confira abaixo como as <strong>abas e colunas</strong> da tabela devem ser distribuídas conforme o modelo do 4º BPM.
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+            <div className="flex items-center gap-1.5 bg-white border border-slate-200 rounded-xl px-3 py-1.5 text-xs">
+              <span className="text-slate-500 font-medium">Ano ref.:</span>
+              <select
+                value={importYear}
+                onChange={(e) => setImportYear(Number(e.target.value))}
+                className="font-bold text-slate-800 bg-transparent focus:outline-hidden cursor-pointer"
+                title="Ano de referência para datas no formato DD.MM"
+              >
+                {[importYear - 1, importYear, importYear + 1].map((yr) => (
+                  <option key={yr} value={yr}>
+                    {yr}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <button
+              type="button"
+              onClick={downloadExtrasTemplateExcel}
+              className="flex items-center gap-1.5 px-3.5 py-2.5 bg-white border border-slate-300 hover:bg-slate-50 text-slate-800 rounded-xl text-xs font-semibold transition-colors cursor-pointer shadow-2xs"
+            >
+              <Download size={14} className="text-emerald-700" />
+              <span>Baixar Planilha Modelo (.xlsx)</span>
+            </button>
+
+            <button
+              type="button"
+              disabled={isImportingExcel}
+              onClick={() => excelInputRef.current?.click()}
+              className="flex items-center gap-2 px-5 py-2.5 bg-emerald-800 hover:bg-emerald-900 disabled:opacity-60 text-white rounded-xl text-xs font-bold transition-colors cursor-pointer shadow-xs"
+            >
+              <FileUp size={15} />
+              <span>{isImportingExcel ? 'Processando Planilha...' : 'Selecionar Arquivo Excel'}</span>
+            </button>
+
+            {isEmbeddedToggle && (
+              <button
+                type="button"
+                onClick={() => setShowImportGuidePanel(false)}
+                className="p-2 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-lg transition-colors cursor-pointer"
+                title="Fechar painel de importação"
+              >
+                <X size={16} />
+              </button>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* Guia Completo de Distribuição das Abas e Colunas */}
+      <div className="p-5 sm:p-6 space-y-5 bg-white">
+        <div className="flex items-center justify-between flex-wrap gap-2">
+          <div className="flex items-center gap-2">
+            <Layers size={16} className="text-[#0F2447]" />
+            <h4 className="text-sm font-bold text-slate-900">
+              Como distribuir as abas e colunas da planilha Excel (Modelo 4º BPM)
+            </h4>
+          </div>
+          <span className="text-[11px] text-slate-500 flex items-center gap-1">
+            <Info size={13} className="text-blue-600" />
+            Cabeçalho na Linha 5 • Guias no rodapé do Excel
+          </span>
+        </div>
+
+        {/* 3 Cards explicando Abas, Colunas e Formatos */}
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5 text-xs">
+          <div className="p-4 rounded-xl border border-blue-200/80 bg-blue-50/40 space-y-2">
+            <div className="flex items-center gap-2 font-bold text-[#0F2447]">
+              <span className="w-5 h-5 rounded-md bg-[#0F2447] text-white text-[11px] flex items-center justify-center">
+                1
+              </span>
+              <span>Distribuição das Abas (Rodapé)</span>
+            </div>
+            <ul className="space-y-1.5 text-slate-700 leading-relaxed text-[11.5px]">
+              <li>
+                • <strong>Aba principal <code className="px-1 py-0.5 bg-white rounded border border-blue-200 font-bold">Efetivo</code>:</strong> reúne todos os militares na mesma guia, podendo separar modalidades por linhas divisórias (ex: <strong>SOLO</strong>, <strong>FT</strong>, <strong>24H</strong>).
+              </li>
+              <li>
+                • <strong>Abas por Modalidade (opcional):</strong> se desejar dividir em abas como <code className="px-1 py-0.5 bg-white rounded border border-blue-200">SOLO</code>, <code className="px-1 py-0.5 bg-white rounded border border-blue-200">FT</code>, <code className="px-1 py-0.5 bg-white rounded border border-blue-200">24H</code> ou <code className="px-1 py-0.5 bg-white rounded border border-blue-200">ADMIN</code>, mantenha as mesmas colunas em cada aba que o app consolida todas.
+              </li>
+            </ul>
+          </div>
+
+          <div className="p-4 rounded-xl border border-slate-200 bg-slate-50/60 space-y-2">
+            <div className="flex items-center gap-2 font-bold text-slate-900">
+              <span className="w-5 h-5 rounded-md bg-slate-800 text-white text-[11px] flex items-center justify-center">
+                2
+              </span>
+              <span>Colunas Obrigatórias (Linha 5)</span>
+            </div>
+            <ul className="space-y-1.5 text-slate-700 leading-relaxed text-[11.5px]">
+              <li>
+                • <strong>Coluna A:</strong> <code className="font-semibold text-slate-900">Posto / Graduação</code> <em>(ex: 1º SGT QOE, 2º SGT QOE, 3º SGT QOE, CB QOE)</em>
+              </li>
+              <li>
+                • <strong>Coluna B:</strong> <code className="font-semibold text-slate-900">Nome Completo</code> <em>(ou Nome de Guerra)</em>
+              </li>
+              <li>
+                • <strong>Colunas C a N:</strong> meses de <code className="font-semibold text-slate-900">JANEIRO</code> até <code className="font-semibold text-slate-900">DEZEMBRO</code>
+              </li>
+              <li>
+                • <strong>Linha 6 (Divisória):</strong> linha com <strong>SOLO</strong> (ou outro grupo) é reconhecida como separador e não entra como militar.
+              </li>
+            </ul>
+          </div>
+
+          <div className="p-4 rounded-xl border border-emerald-200/80 bg-emerald-50/40 space-y-2">
+            <div className="flex items-center gap-2 font-bold text-emerald-950">
+              <span className="w-5 h-5 rounded-md bg-emerald-700 text-white text-[11px] flex items-center justify-center">
+                3
+              </span>
+              <span>Formatos de Datas nos Meses</span>
+            </div>
+            <ul className="space-y-1.5 text-slate-700 leading-relaxed text-[11.5px]">
+              <li>
+                • <strong>Data única:</strong> <code className="bg-white px-1 rounded border border-emerald-200">15.01</code>, <code className="bg-white px-1 rounded border border-emerald-200">23,05</code> ou <code className="bg-white px-1 rounded border border-emerald-200">15/01</code>
+              </li>
+              <li>
+                • <strong>Várias datas na célula:</strong> <code className="bg-white px-1 rounded border border-emerald-200">04.06 - 29.06</code> ou <code className="bg-white px-1 rounded border border-emerald-200">09.01 31.01</code>
+              </li>
+              <li>
+                • <strong>Dias no mesmo mês:</strong> <code className="bg-white px-1 rounded border border-emerald-200">02, 12 E 17.04</code> (em ABRIL)
+              </li>
+              <li>
+                • <strong>Com ano completo:</strong> <code className="bg-white px-1 rounded border border-emerald-200">24/05/2026</code>
+              </li>
+            </ul>
+          </div>
+        </div>
+
+        {/* Mini Espelho Visual da Tabela Modelo (fiel à planilha anexada) */}
+        <div className="rounded-xl border border-slate-300 overflow-hidden shadow-2xs">
+          <div className="bg-slate-800 text-slate-200 px-3 py-1.5 text-[10px] font-mono flex items-center justify-between">
+            <span>Pré-visualização do Modelo Esperado (Aba: Efetivo)</span>
+            <span className="text-slate-400">Linhas 1–4: Cabeçalho Institucional • Linha 5: Títulos das Colunas</span>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-[11px] border-collapse">
+              <thead>
+                <tr className="bg-[#1D4ED8] text-white font-bold">
+                  <th className="px-2.5 py-1.5 border-r border-blue-500/50 text-center w-10 bg-slate-700 text-slate-200 font-mono">
+                    5
+                  </th>
+                  <th className="px-3 py-1.5 border-r border-blue-500/50 text-left whitespace-nowrap">
+                    A: Posto / Graduação
+                  </th>
+                  <th className="px-3 py-1.5 border-r border-blue-500/50 text-left whitespace-nowrap">
+                    B: Nome Completo
+                  </th>
+                  <th className="px-2.5 py-1.5 border-r border-blue-500/50 text-center whitespace-nowrap">
+                    C: JANEIRO
+                  </th>
+                  <th className="px-2.5 py-1.5 border-r border-blue-500/50 text-center whitespace-nowrap">
+                    D: FEVEREIRO
+                  </th>
+                  <th className="px-2.5 py-1.5 border-r border-blue-500/50 text-center whitespace-nowrap">
+                    E: MARÇO
+                  </th>
+                  <th className="px-2.5 py-1.5 border-r border-blue-500/50 text-center whitespace-nowrap">
+                    F: ABRIL
+                  </th>
+                  <th className="px-2.5 py-1.5 border-r border-blue-500/50 text-center whitespace-nowrap">
+                    G: MAIO
+                  </th>
+                  <th className="px-2.5 py-1.5 border-r border-blue-500/50 text-center whitespace-nowrap">
+                    H: JUNHO
+                  </th>
+                  <th className="px-2.5 py-1.5 text-center whitespace-nowrap">
+                    I..N: JULHO → DEZEMBRO
+                  </th>
+                </tr>
+              </thead>
+              <tbody className="font-mono text-[10.5px]">
+                <tr className="bg-slate-200/90 text-slate-800 font-bold">
+                  <td className="px-2.5 py-1 border-r border-slate-300 text-center bg-slate-100 text-slate-500">
+                    6
+                  </td>
+                  <td className="px-3 py-1 border-r border-slate-300 text-slate-500"></td>
+                  <td colSpan={8} className="px-3 py-1 text-center tracking-widest">
+                    SOLO
+                  </td>
+                </tr>
+                <tr className="bg-white border-t border-slate-200 text-slate-800">
+                  <td className="px-2.5 py-1.5 border-r border-slate-200 text-center bg-slate-50 text-slate-500">
+                    7
+                  </td>
+                  <td className="px-3 py-1.5 border-r border-slate-200 whitespace-nowrap">1º SGT QOE</td>
+                  <td className="px-3 py-1.5 border-r border-slate-200 whitespace-nowrap font-sans font-semibold">
+                    JOSÉ MAURO ALVES DOS SANTOS
+                  </td>
+                  <td className="px-2.5 py-1.5 border-r border-slate-200 text-center">15.01</td>
+                  <td className="px-2.5 py-1.5 border-r border-slate-200 text-center text-slate-300">—</td>
+                  <td className="px-2.5 py-1.5 border-r border-slate-200 text-center text-slate-300">—</td>
+                  <td className="px-2.5 py-1.5 border-r border-slate-200 text-center text-slate-300">—</td>
+                  <td className="px-2.5 py-1.5 border-r border-slate-200 text-center text-slate-300">—</td>
+                  <td className="px-2.5 py-1.5 border-r border-slate-200 text-center whitespace-nowrap">
+                    04.06 - 29.06
+                  </td>
+                  <td className="px-2.5 py-1.5 text-center whitespace-nowrap text-slate-500">
+                    07.09 (Setembro)
+                  </td>
+                </tr>
+                <tr className="bg-slate-50/70 border-t border-slate-200 text-slate-800">
+                  <td className="px-2.5 py-1.5 border-r border-slate-200 text-center bg-slate-50 text-slate-500">
+                    8
+                  </td>
+                  <td className="px-3 py-1.5 border-r border-slate-200 whitespace-nowrap">2º SGT QOE</td>
+                  <td className="px-3 py-1.5 border-r border-slate-200 whitespace-nowrap font-sans font-semibold">
+                    CRISTIANO FERREIRA DA SILVA
+                  </td>
+                  <td className="px-2.5 py-1.5 border-r border-slate-200 text-center text-slate-300">—</td>
+                  <td className="px-2.5 py-1.5 border-r border-slate-200 text-center">07.02</td>
+                  <td className="px-2.5 py-1.5 border-r border-slate-200 text-center text-slate-300">—</td>
+                  <td className="px-2.5 py-1.5 border-r border-slate-200 text-center whitespace-nowrap">
+                    02, 12 E 17.04
+                  </td>
+                  <td className="px-2.5 py-1.5 border-r border-slate-200 text-center">23,05</td>
+                  <td className="px-2.5 py-1.5 border-r border-slate-200 text-center">22.06</td>
+                  <td className="px-2.5 py-1.5 text-center whitespace-nowrap text-slate-500">
+                    20.09 (Setembro)
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          {/* Barra inferior simulando as abas do Excel */}
+          <div className="bg-slate-100 border-t border-slate-300 px-3 py-1.5 flex items-center gap-2 text-[11px]">
+            <span className="text-slate-500 font-medium">Abas da planilha:</span>
+            <span className="px-3 py-0.5 rounded-t-md bg-white border border-slate-300 border-b-2 border-b-emerald-600 font-bold text-emerald-700">
+              Efetivo
+            </span>
+            <span className="px-2.5 py-0.5 rounded-md bg-slate-200/70 text-slate-600 text-[10px]">
+              + Abas opcionais por escala (SOLO, FT, 24H, ADMIN)
+            </span>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+
   return (
     <div className="space-y-6">
+      {/* Hidden global file input for Excel */}
+      <input
+        ref={excelInputRef}
+        type="file"
+        className="hidden"
+        accept=".xlsx, .xls, .xlsm"
+        onChange={handleFileUpload}
+      />
+
       {/* Module Title Bar */}
       <div className="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-xs flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div className="flex items-start sm:items-center gap-3.5">
@@ -859,59 +1011,51 @@ export const GestaoServicosExtras: React.FC<GestaoServicosExtrasProps> = ({
             <CalendarCheck size={19} />
           </div>
           <div>
-            <h2 className="text-lg font-bold text-slate-900">
-              Gestão de Serviços Extras
-            </h2>
+            <h2 className="text-lg font-bold text-slate-900">Gestão de Escala Extra</h2>
             <p className="text-xs text-slate-500 mt-0.5">
-              Banco de dados conectado à Planilha Google (API), atribuição automática de extras futuros e fila de prioridade.
+              Alimentação por planilha Excel (.xlsx/.xls), fila de antiguidade, análise de escala PDF e agendamento de extras futuros.
             </p>
+            {importMeta && data.length > 0 && (
+              <p className="text-[11px] text-emerald-700 font-medium mt-1 flex items-center gap-1.5 flex-wrap">
+                <FileSpreadsheet size={12} />
+                <span>
+                  Planilha ativa: <strong>{importMeta.fileName}</strong> • Abas: {importMeta.sheetsProcessed.join(', ')} ({data.length} militares)
+                </span>
+              </p>
+            )}
           </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          {/* Google Sheets API Status Pill */}
-          <div className="flex items-center bg-slate-50 border border-slate-200 p-1 rounded-xl">
-            <button
-              type="button"
-              onClick={() => setIsConfigModalOpen(true)}
-              className="flex items-center gap-2 px-3 py-1 rounded-lg text-xs font-semibold hover:bg-slate-200/60 transition-colors cursor-pointer"
-              title="Configurações e status da planilha via API"
-            >
-              <Database size={14} className={
-                apiStatus === 'connected' ? 'text-emerald-600' :
-                apiStatus === 'token_needed' ? 'text-amber-600' :
-                apiStatus === 'tab_needed' ? 'text-sky-600' :
-                apiStatus === 'loading' ? 'text-blue-600 animate-pulse' :
-                'text-slate-500'
-              } />
-              <span className="text-slate-700 hidden sm:inline">Planilha API</span>
-              <span className={cn(
-                "text-[10px] px-2 py-0.5 rounded-md font-bold uppercase",
-                apiStatus === 'connected' ? "bg-emerald-100 text-emerald-800" :
-                apiStatus === 'token_needed' ? "bg-amber-100 text-amber-900" :
-                apiStatus === 'tab_needed' ? "bg-sky-100 text-sky-900" :
-                apiStatus === 'loading' ? "bg-blue-100 text-blue-800" :
-                "bg-slate-200 text-slate-700"
-              )}>
-                {apiStatus === 'connected' ? 'Conectada' :
-                 apiStatus === 'token_needed' ? 'Token Pendente' :
-                 apiStatus === 'tab_needed' ? 'Aba Efetivo' :
-                 apiStatus === 'loading' ? 'Sincronizando...' :
-                 'Conectar'}
-              </span>
-            </button>
-            <button
-              type="button"
-              onClick={() => syncWithGoogleSpreadsheet(true)}
-              disabled={apiStatus === 'loading'}
-              className="p-1.5 text-slate-500 hover:text-slate-800 hover:bg-slate-200/60 rounded-lg transition-colors cursor-pointer"
-              title="Recarregar dados da planilha Google agora"
-            >
-              <RefreshCw size={13} className={apiStatus === 'loading' ? 'animate-spin text-[#0F2447]' : ''} />
-            </button>
-          </div>
+          {/* Toggle Import & Tab Guide Panel */}
+          <button
+            type="button"
+            onClick={() => setShowImportGuidePanel((prev) => !prev)}
+            className={cn(
+              'flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold border transition-colors cursor-pointer',
+              showImportGuidePanel
+                ? 'bg-emerald-50 border-emerald-300 text-emerald-900'
+                : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
+            )}
+          >
+            <FileSpreadsheet size={14} className="text-emerald-700" />
+            <span>Importar Excel / Modelo de Abas</span>
+            {showImportGuidePanel ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
+          </button>
 
-          {/* Atribuir Extra Futuro Primary Action Button */}
+          {data.length > 0 && (
+            <button
+              type="button"
+              onClick={() => exportExtrasToExcel(data)}
+              title="Exportar dados atuais no formato modelo Excel (.xlsx)"
+              className="flex items-center gap-1.5 px-3.5 py-2 bg-white border border-slate-200 text-slate-700 rounded-xl text-xs font-semibold hover:bg-slate-50 transition-colors cursor-pointer"
+            >
+              <Download size={14} className="text-emerald-700" />
+              <span>Exportar Excel</span>
+            </button>
+          )}
+
+          {/* Atribuir Extra Futuro */}
           <button
             onClick={() => setIsAssignModalOpen(true)}
             disabled={getTargetSoldiersForAssignment().length === 0}
@@ -920,129 +1064,97 @@ export const GestaoServicosExtras: React.FC<GestaoServicosExtrasProps> = ({
             <CalendarPlus size={14} />
             <span>Atribuir Extra Futuro</span>
             <span className="bg-white/20 text-white text-[10px] px-1.5 py-0.5 rounded-md font-mono tabular-nums">
-              {selectedSoldierNames.length > 0 
-                ? `${selectedSoldierNames.length} sel.` 
-                : (activeTab === 'pdf' ? `${getAvailableSoldiers().length} aptos` : `${filteredData.length} filt.`)}
+              {selectedSoldierNames.length > 0
+                ? `${selectedSoldierNames.length} sel.`
+                : activeTab === 'pdf'
+                ? `${getAvailableSoldiers().length} aptos`
+                : `${filteredData.length} filt.`}
             </span>
           </button>
 
-          <label className={cn(
-            "flex items-center gap-1.5 px-3.5 py-2 bg-[#526782] text-white rounded-xl text-xs font-semibold hover:bg-[#43566E] transition-colors cursor-pointer shadow-2xs",
-            isAnalyzingPdf && "opacity-50 cursor-not-allowed"
-          )}>
+          <label
+            className={cn(
+              'flex items-center gap-1.5 px-3.5 py-2 bg-[#526782] text-white rounded-xl text-xs font-semibold hover:bg-[#43566E] transition-colors cursor-pointer shadow-2xs',
+              isAnalyzingPdf && 'opacity-50 cursor-not-allowed'
+            )}
+          >
             <FileText size={14} />
-            {isAnalyzingPdf ? "Analisando..." : "Escala PDF"}
-            <input type="file" className="hidden" accept=".pdf" onChange={handlePdfUpload} disabled={isAnalyzingPdf} />
-          </label>
-
-          <label className="flex items-center gap-1.5 px-3.5 py-2 bg-white border border-slate-200 text-slate-700 rounded-xl text-xs font-semibold hover:bg-slate-50 transition-colors cursor-pointer">
-            <FileUp size={14} />
-            Excel
-            <input type="file" className="hidden" accept=".xlsx, .xls" onChange={handleFileUpload} />
+            {isAnalyzingPdf ? 'Analisando...' : 'Escala PDF'}
+            <input
+              type="file"
+              className="hidden"
+              accept=".pdf"
+              onChange={handlePdfUpload}
+              disabled={isAnalyzingPdf}
+            />
           </label>
 
           <button
             type="button"
             onClick={exportToPDF}
             disabled={data.length === 0 && !pdfData}
-            title="Gerar relatório isolado de Serviços Extras em PDF"
+            title="Gerar relatório isolado da Escala Extra em PDF"
             className="flex items-center gap-1.5 px-3.5 py-2 bg-[#0F2447] hover:bg-[#173363] disabled:opacity-40 text-white rounded-xl text-xs font-semibold shadow-2xs transition-colors cursor-pointer"
           >
             <FileDown size={14} />
             Gerar Relatório (PDF)
           </button>
+
+          {data.length > 0 && !confirmClearData && (
+            <button
+              type="button"
+              onClick={() => setConfirmClearData(true)}
+              title="Limpar planilha importada"
+              className="p-2 text-slate-400 hover:text-red-600 hover:bg-red-50 rounded-xl border border-transparent hover:border-red-200 transition-colors cursor-pointer"
+            >
+              <Trash2 size={15} />
+            </button>
+          )}
         </div>
       </div>
 
-      {/* Tab Efetivo Guidance Warning Banner */}
-      {apiStatus === 'tab_needed' && !isTabBannerDismissed && (
-        <div className="bg-sky-50 border border-sky-200 p-4 rounded-2xl space-y-3 shadow-xs">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div className="flex items-start gap-3">
-              <AlertCircle className="text-sky-600 shrink-0 mt-0.5" size={18} />
-              <div className="text-xs">
-                <div className="flex items-center gap-2 flex-wrap">
-                  <h4 className="font-bold text-sky-950">Aba "Efetivo" necessária na planilha Google</h4>
-                  <span className="text-[10px] font-semibold px-2 py-0.5 bg-emerald-100 text-emerald-800 rounded-md">
-                    Token 000 Validado
-                  </span>
-                </div>
-                <p className="text-sky-900/90 mt-1 leading-relaxed">
-                  O script conectou com sucesso, mas a API retornou que ainda não encontrou a aba chamada <strong>Efetivo</strong>.
-                </p>
-              </div>
-            </div>
-
-            <div className="flex items-center gap-2 shrink-0 self-end sm:self-auto">
-              <button
-                onClick={() => syncWithGoogleSpreadsheet(true)}
-                disabled={apiStatus === 'loading'}
-                className="px-3 py-1.5 bg-[#0F2447] hover:bg-[#173363] text-white rounded-lg text-xs font-semibold transition-colors shadow-xs flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
-                title="Verificar novamente se a aba já foi reconhecida"
-              >
-                <RefreshCw size={12} className={apiStatus === 'loading' ? 'animate-spin' : ''} />
-                Verificar Novamente
-              </button>
-              <button
-                onClick={() => setShowTabTips(!showTabTips)}
-                className="px-2.5 py-1.5 bg-white border border-sky-300 hover:bg-sky-100/70 text-sky-900 rounded-lg text-xs font-semibold transition-colors cursor-pointer"
-              >
-                {showTabTips ? "Ocultar Dicas" : "Já Salvei? Ver Dicas"}
-              </button>
-              <button
-                onClick={() => setIsTabBannerDismissed(true)}
-                className="p-1.5 text-sky-700/60 hover:text-sky-900 hover:bg-sky-200/50 rounded-lg transition-colors cursor-pointer"
-                title="Dispensar aviso e continuar trabalhando"
-              >
-                <X size={15} />
-              </button>
-            </div>
+      {/* Inline Clear Confirmation */}
+      {confirmClearData && (
+        <div className="bg-red-50 border border-red-200 p-4 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xs">
+          <div className="flex items-center gap-2.5 text-xs text-red-900">
+            <AlertCircle size={18} className="text-red-600 shrink-0" />
+            <span>
+              Deseja limpar todos os <strong>{data.length}</strong> registros da Escala Extra para importar uma nova planilha?
+            </span>
           </div>
-
-          {/* Quick tips dropdown if user already renamed */}
-          {showTabTips && (
-            <div className="bg-white/95 border border-sky-200 rounded-xl p-3 text-[11px] text-sky-950 space-y-2">
-              <p className="font-bold text-sky-950 flex items-center gap-1.5">
-                <Info size={13} className="text-sky-600" />
-                Se você já salvou a aba como "Efetivo", confira estes 3 pontos frequentes:
-              </p>
-              <ul className="list-disc list-inside space-y-1.5 text-sky-900/90 pl-1 leading-relaxed">
-                <li>
-                  <strong>Espaço invisível no final:</strong> Se ao digitar você colocou um espaço (ex: <code>"Efetivo "</code>), o script não acha. Dê duplo clique na aba inferior, aperte <em>Backspace</em> no final para garantir que não tem espaços e dê <em>Enter</em>.
-                </li>
-                <li>
-                  <strong>Guia no rodapé vs Nome do arquivo:</strong> O nome no topo do Google Drive é o nome do arquivo. A aba necessária é a <strong>guia na barra inferior (rodapé)</strong> da planilha (onde fica <em>"Página1"</em>).
-                </li>
-                <li>
-                  <strong>Planilha vinculada:</strong> Certifique-se de que a aba "Efetivo" foi criada na mesma planilha de onde foi gerado o link da Web App (menu <em>Extensões &gt; Apps Script</em>).
-                </li>
-                <li>
-                  <strong>Solução Inteligente:</strong> Clique no botão <button onClick={() => setIsConfigModalOpen(true)} className="text-sky-700 font-bold underline cursor-pointer">Configurar Planilha</button> e copie o <strong>Script Inteligente</strong> que aceita qualquer nome ou usa a primeira aba automaticamente!
-                </li>
-              </ul>
-            </div>
-          )}
+          <div className="flex items-center gap-2 self-end sm:self-auto">
+            <button
+              type="button"
+              onClick={() => setConfirmClearData(false)}
+              className="px-3 py-1.5 bg-white border border-red-200 text-slate-700 rounded-lg text-xs font-semibold hover:bg-slate-50 cursor-pointer"
+            >
+              Cancelar
+            </button>
+            <button
+              type="button"
+              onClick={handleClearExtrasData}
+              className="px-3 py-1.5 bg-red-600 hover:bg-red-700 text-white rounded-lg text-xs font-bold cursor-pointer"
+            >
+              Confirmar Limpeza
+            </button>
+          </div>
         </div>
       )}
 
-      {/* Token Guidance Warning Banner if API_TOKEN is needed */}
-      {apiStatus === 'token_needed' && (
-        <div className="bg-amber-50 border border-amber-200 p-4 rounded-2xl flex items-start justify-between gap-3 shadow-xs">
-          <div className="flex items-start gap-3">
-            <AlertCircle className="text-amber-600 shrink-0 mt-0.5" size={18} />
-            <div className="text-xs">
-              <h4 className="font-bold text-amber-950">Planilha Google (API): "API_TOKEN não configurado"</h4>
-              <p className="text-amber-900/90 mt-0.5 leading-relaxed">
-                A URL da planilha Google está conectada. No entanto, o script no Google Apps Script requer que a propriedade <strong>API_TOKEN</strong> esteja cadastrada nas Propriedades do Script. Suas atribuições de datas futuras estão sendo salvas localmente com total segurança no navegador.
-              </p>
-            </div>
+      {/* Excel Import Error Banner */}
+      {excelError && (
+        <div className="bg-red-50 border border-red-200 p-4 rounded-2xl flex items-start gap-3 shadow-xs">
+          <AlertCircle className="text-red-500 shrink-0 mt-0.5" size={18} />
+          <div className="flex-1">
+            <h4 className="text-sm font-semibold text-red-800">Falha ao Importar Planilha Excel</h4>
+            <p className="text-xs text-red-700 mt-1 whitespace-pre-line">{excelError}</p>
+            <button
+              onClick={() => setExcelError(null)}
+              className="text-xs font-semibold text-red-900 underline mt-2 hover:text-red-950 block cursor-pointer"
+            >
+              Dispensar aviso
+            </button>
           </div>
-          <button
-            onClick={() => setIsConfigModalOpen(true)}
-            className="px-3 py-1.5 bg-amber-600 hover:bg-amber-700 text-white rounded-lg text-xs font-bold transition-colors shrink-0 cursor-pointer shadow-xs"
-          >
-            Ver Como Configurar
-          </button>
         </div>
       )}
 
@@ -1052,8 +1164,8 @@ export const GestaoServicosExtras: React.FC<GestaoServicosExtrasProps> = ({
           <div className="flex-1">
             <h4 className="text-sm font-semibold text-red-800">Falha ao Analisar a Escala PDF</h4>
             <p className="text-xs text-red-700 mt-1 whitespace-pre-line">{pdfError}</p>
-            <button 
-              onClick={() => setPdfError(null)} 
+            <button
+              onClick={() => setPdfError(null)}
               className="text-xs font-semibold text-red-900 underline mt-3 hover:text-red-950 block cursor-pointer"
             >
               Dispensar aviso
@@ -1062,85 +1174,61 @@ export const GestaoServicosExtras: React.FC<GestaoServicosExtrasProps> = ({
         </div>
       )}
 
-      {(!data.length && !pdfData) ? (
-        <motion.div 
-          initial={{ opacity: 0, y: 20 }}
-          animate={{ opacity: 1, y: 0 }}
-          className={cn(
-            "relative border-2 border-dashed border-line rounded-2xl p-12 flex flex-col items-center justify-center transition-all bg-white/40 backdrop-blur-xs",
-            isHovering && "border-amber-600 bg-amber-500/5 scale-[1.01]"
-          )}
-          onDragOver={(e) => { e.preventDefault(); setIsHovering(true); }}
-          onDragLeave={() => setIsHovering(false)}
-          onDrop={onDrop}
-        >
-          <div className="w-16 h-16 bg-white rounded-2xl flex items-center justify-center shadow-xs border border-line mb-4">
-            <Database className="text-amber-600" size={32} />
-          </div>
-          <h2 className="text-lg font-bold text-ink mb-1">Banco de Dados de Serviços Extras</h2>
-          <p className="text-center text-ink/60 text-xs max-w-md mb-6 leading-relaxed">
-            Sincronize com a planilha Google via API, anexe seu arquivo Excel ou analise a disponibilidade de militares na escala em PDF.
-          </p>
-          <div className="flex flex-wrap gap-3 justify-center">
-            <button
-              onClick={() => syncWithGoogleSpreadsheet(true)}
-              className="bg-[#0F2447] text-white px-5 py-2.5 rounded-xl font-semibold text-xs hover:bg-[#173363] transition-colors cursor-pointer shadow-xs flex items-center gap-2"
-            >
-              <RefreshCw size={14} className={apiStatus === 'loading' ? 'animate-spin' : ''} />
-              Sincronizar Planilha via API
-            </button>
-            <label className="bg-amber-600 text-white px-5 py-2.5 rounded-xl font-semibold text-xs hover:bg-amber-700 transition-colors cursor-pointer shadow-xs text-center">
-              Anexar Planilha Excel
-              <input type="file" className="hidden" accept=".xlsx, .xls" onChange={handleFileUpload} />
-            </label>
-            <label className="bg-white border border-line text-ink px-5 py-2.5 rounded-xl font-semibold text-xs hover:bg-slate-50 transition-colors cursor-pointer shadow-xs text-center">
-              Anexar Escala PDF
-              <input type="file" className="hidden" accept=".pdf" onChange={handlePdfUpload} />
-            </label>
-          </div>
+      {/* Expandable Import & Tab Guide when data already exists */}
+      {data.length > 0 && showImportGuidePanel && renderExcelImportAndGuidePanel(true)}
+
+      {!data.length && !pdfData ? (
+        <motion.div initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }}>
+          {renderExcelImportAndGuidePanel(false)}
         </motion.div>
       ) : (
         <div className="space-y-6">
           {/* Main Navigation Tabs */}
           <div className="flex flex-col md:flex-row gap-4 justify-between items-center">
             <div className="flex bg-white p-1 rounded-xl border border-line w-full md:w-auto overflow-x-auto gap-1 shadow-xs">
-              <button 
+              <button
                 onClick={() => setActiveTab('ranking')}
                 className={cn(
-                  "px-4 py-2 rounded-lg text-xs font-semibold transition-all flex items-center gap-2 whitespace-nowrap cursor-pointer",
-                  activeTab === 'ranking' ? "bg-[#0F2447] text-white shadow-xs" : "text-ink/60 hover:text-ink hover:bg-slate-50"
+                  'px-4 py-2 rounded-lg text-xs font-semibold transition-all flex items-center gap-2 whitespace-nowrap cursor-pointer',
+                  activeTab === 'ranking'
+                    ? 'bg-[#0F2447] text-white shadow-xs'
+                    : 'text-ink/60 hover:text-ink hover:bg-slate-50'
                 )}
               >
                 <ArrowUpDown size={14} />
                 Antiguidade (Mais tempo sem extra)
               </button>
-              <button 
+              <button
                 onClick={() => setActiveTab('pdf')}
                 className={cn(
-                  "px-4 py-2 rounded-lg text-xs font-semibold transition-all flex items-center gap-2 whitespace-nowrap cursor-pointer",
-                  activeTab === 'pdf' ? "bg-[#0F2447] text-white shadow-xs" : "text-ink/60 hover:text-ink hover:bg-slate-50"
+                  'px-4 py-2 rounded-lg text-xs font-semibold transition-all flex items-center gap-2 whitespace-nowrap cursor-pointer',
+                  activeTab === 'pdf'
+                    ? 'bg-[#0F2447] text-white shadow-xs'
+                    : 'text-ink/60 hover:text-ink hover:bg-slate-50'
                 )}
               >
                 <Brain size={14} />
                 Disponibilidade (PDF)
               </button>
-              <button 
+              <button
                 onClick={() => setActiveTab('data')}
                 className={cn(
-                  "px-4 py-2 rounded-lg text-xs font-semibold transition-all flex items-center gap-2 whitespace-nowrap cursor-pointer",
-                  activeTab === 'data' ? "bg-[#0F2447] text-white shadow-xs" : "text-ink/60 hover:text-ink hover:bg-slate-50"
+                  'px-4 py-2 rounded-lg text-xs font-semibold transition-all flex items-center gap-2 whitespace-nowrap cursor-pointer',
+                  activeTab === 'data'
+                    ? 'bg-[#0F2447] text-white shadow-xs'
+                    : 'text-ink/60 hover:text-ink hover:bg-slate-50'
                 )}
               >
                 <Users size={14} />
                 Alfabética
               </button>
-              <button 
+              <button
                 onClick={() => setActiveTab('organizador')}
                 className={cn(
-                  "px-4 py-2 rounded-lg text-xs font-semibold transition-all flex items-center gap-2 whitespace-nowrap cursor-pointer relative",
-                  activeTab === 'organizador' 
-                    ? "bg-amber-600 text-white shadow-xs" 
-                    : "text-amber-800 bg-amber-500/10 hover:bg-amber-500/20"
+                  'px-4 py-2 rounded-lg text-xs font-semibold transition-all flex items-center gap-2 whitespace-nowrap cursor-pointer relative',
+                  activeTab === 'organizador'
+                    ? 'bg-amber-600 text-white shadow-xs'
+                    : 'text-amber-800 bg-amber-500/10 hover:bg-amber-500/20'
                 )}
               >
                 <CalendarCheck size={14} />
@@ -1153,12 +1241,11 @@ export const GestaoServicosExtras: React.FC<GestaoServicosExtrasProps> = ({
               </button>
             </div>
 
-            {/* Search Input */}
             {activeTab !== 'pdf' && activeTab !== 'organizador' && (
               <div className="relative w-full md:w-80">
                 <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-ink/40" size={16} />
-                <input 
-                  type="text" 
+                <input
+                  type="text"
                   placeholder="Pesquisar militar no filtro..."
                   className="w-full pl-9 pr-4 py-2 bg-white border border-line rounded-xl focus:outline-hidden focus:ring-2 focus:ring-[#0F2447]/20 text-xs shadow-xs"
                   value={searchTerm}
@@ -1168,16 +1255,20 @@ export const GestaoServicosExtras: React.FC<GestaoServicosExtrasProps> = ({
             )}
           </div>
 
-          {/* Filter Status Bar (Todos, Com Extra Futuro, Sem Extra Futuro, Sem Registro) */}
+          {/* Filter Status Bar */}
           {activeTab !== 'pdf' && activeTab !== 'organizador' && (
             <div className="flex flex-wrap items-center justify-between gap-3 bg-white p-3 rounded-xl border border-line shadow-xs">
               <div className="flex flex-wrap items-center gap-1.5">
-                <span className="text-[11px] font-bold text-ink/50 uppercase mr-1">Filtro de Extra:</span>
+                <span className="text-[11px] font-bold text-ink/50 uppercase mr-1">
+                  Filtro de Extra:
+                </span>
                 <button
                   onClick={() => setFilterExtraStatus('todos')}
                   className={cn(
-                    "px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-all cursor-pointer",
-                    filterExtraStatus === 'todos' ? "bg-[#0F2447] text-white shadow-xs" : "bg-slate-100 text-ink/70 hover:bg-slate-200"
+                    'px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-all cursor-pointer',
+                    filterExtraStatus === 'todos'
+                      ? 'bg-[#0F2447] text-white shadow-xs'
+                      : 'bg-slate-100 text-ink/70 hover:bg-slate-200'
                   )}
                 >
                   Todos ({data.length})
@@ -1185,34 +1276,61 @@ export const GestaoServicosExtras: React.FC<GestaoServicosExtrasProps> = ({
                 <button
                   onClick={() => setFilterExtraStatus('com_futuro')}
                   className={cn(
-                    "px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-all cursor-pointer flex items-center gap-1",
-                    filterExtraStatus === 'com_futuro' ? "bg-amber-600 text-white shadow-xs" : "bg-amber-50 text-amber-900 hover:bg-amber-100 border border-amber-200"
+                    'px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-all cursor-pointer flex items-center gap-1',
+                    filterExtraStatus === 'com_futuro'
+                      ? 'bg-amber-600 text-white shadow-xs'
+                      : 'bg-amber-50 text-amber-900 hover:bg-amber-100 border border-amber-200'
                   )}
                 >
                   <CalendarPlus size={12} />
-                  Com Extra Futuro ({data.filter(s => (s.futureExtras && s.futureExtras.length > 0) || (s.history && s.history.some(h => h.isFuture))).length})
+                  Com Extra Futuro (
+                  {
+                    data.filter(
+                      (s) =>
+                        (s.futureExtras && s.futureExtras.length > 0) ||
+                        (s.history && s.history.some((h) => h.isFuture))
+                    ).length
+                  }
+                  )
                 </button>
                 <button
                   onClick={() => setFilterExtraStatus('sem_futuro')}
                   className={cn(
-                    "px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-all cursor-pointer",
-                    filterExtraStatus === 'sem_futuro' ? "bg-[#0F2447] text-white shadow-xs" : "bg-slate-100 text-ink/70 hover:bg-slate-200"
+                    'px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-all cursor-pointer',
+                    filterExtraStatus === 'sem_futuro'
+                      ? 'bg-[#0F2447] text-white shadow-xs'
+                      : 'bg-slate-100 text-ink/70 hover:bg-slate-200'
                   )}
                 >
-                  Sem Extra Futuro ({data.filter(s => (!s.futureExtras || s.futureExtras.length === 0) && (!s.history || !s.history.some(h => h.isFuture))).length})
+                  Sem Extra Futuro (
+                  {
+                    data.filter(
+                      (s) =>
+                        (!s.futureExtras || s.futureExtras.length === 0) &&
+                        (!s.history || !s.history.some((h) => h.isFuture))
+                    ).length
+                  }
+                  )
                 </button>
                 <button
                   onClick={() => setFilterExtraStatus('sem_registro')}
                   className={cn(
-                    "px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-all cursor-pointer",
-                    filterExtraStatus === 'sem_registro' ? "bg-[#0F2447] text-white shadow-xs" : "bg-slate-100 text-ink/70 hover:bg-slate-200"
+                    'px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-all cursor-pointer',
+                    filterExtraStatus === 'sem_registro'
+                      ? 'bg-[#0F2447] text-white shadow-xs'
+                      : 'bg-slate-100 text-ink/70 hover:bg-slate-200'
                   )}
                 >
-                  Sem Registro ({data.filter(s => !s.lastService && (!s.history || s.history.length === 0)).length})
+                  Sem Registro (
+                  {
+                    data.filter(
+                      (s) => !s.lastService && (!s.history || s.history.length === 0)
+                    ).length
+                  }
+                  )
                 </button>
               </div>
 
-              {/* Action trigger for current filtered items */}
               <div className="flex items-center gap-2">
                 <button
                   onClick={() => setIsAssignModalOpen(true)}
@@ -1222,7 +1340,9 @@ export const GestaoServicosExtras: React.FC<GestaoServicosExtrasProps> = ({
                   <CalendarPlus size={14} />
                   <span>Atribuir Extra Futuro</span>
                   <span className="bg-amber-900/60 text-amber-100 text-[10px] px-1.5 py-0.2 rounded-full font-mono">
-                    {selectedSoldierNames.length > 0 ? `${selectedSoldierNames.length} sel.` : `${filteredData.length} filtrados`}
+                    {selectedSoldierNames.length > 0
+                      ? `${selectedSoldierNames.length} sel.`
+                      : `${filteredData.length} filtrados`}
                   </span>
                 </button>
               </div>
@@ -1233,9 +1353,9 @@ export const GestaoServicosExtras: React.FC<GestaoServicosExtrasProps> = ({
             <div className="space-y-6">
               {isAnalyzingPdf ? (
                 <div className="p-16 border border-dashed border-line rounded-2xl flex flex-col items-center justify-center bg-white shadow-xs">
-                  <motion.div 
+                  <motion.div
                     animate={{ rotate: 360 }}
-                    transition={{ duration: 2, repeat: Infinity, ease: "linear" }}
+                    transition={{ duration: 2, repeat: Infinity, ease: 'linear' }}
                     className="mb-4 text-emerald-950"
                   >
                     <Brain size={44} />
@@ -1248,7 +1368,7 @@ export const GestaoServicosExtras: React.FC<GestaoServicosExtrasProps> = ({
                   <FileText size={44} className="text-emerald-950/30 mb-3" />
                   <p className="text-ink font-bold text-sm">Nenhuma escala PDF carregada.</p>
                   <p className="text-xs text-ink/50 mt-1 text-center max-w-sm">
-                    Arraste o arquivo da escala mensal em PDF ou use o botão no topo para analisar.
+                    Arraste o arquivo da escala mensal em PDF ou use o botão "Escala PDF" no topo para analisar.
                   </p>
                 </div>
               ) : (
@@ -1260,22 +1380,26 @@ export const GestaoServicosExtras: React.FC<GestaoServicosExtrasProps> = ({
                         Calendário {pdfData.monthYear}
                       </h3>
                       <div className="grid grid-cols-7 gap-1 text-center mb-2">
-                        {['D', 'S', 'T', 'Q', 'Q', 'S', 'S'].map(d => (
-                          <span key={d} className="text-[10px] font-bold opacity-30">{d}</span>
+                        {['D', 'S', 'T', 'Q', 'Q', 'S', 'S'].map((d, i) => (
+                          <span key={i} className="text-[10px] font-bold opacity-30">
+                            {d}
+                          </span>
                         ))}
                       </div>
                       <div className="grid grid-cols-7 gap-1">
                         {Array.from({ length: 5 }).map((_, i) => (
                           <div key={`empty-${i}`} className="h-9" />
                         ))}
-                        {Array.from({ length: 31 }, (_, i) => i + 1).map(d => (
+                        {Array.from({ length: 31 }, (_, i) => i + 1).map((d) => (
                           <button
                             key={d}
                             onClick={() => setTargetDate(d)}
                             className={cn(
-                              "h-9 rounded-lg text-xs font-mono transition-all relative overflow-hidden cursor-pointer",
-                              targetDate === d ? "bg-emerald-950 text-white shadow-md z-10 scale-105 font-bold" : "hover:bg-slate-100",
-                              (d + 5) % 7 === 0 || (d + 5) % 7 === 1 ? "opacity-90 font-bold" : ""
+                              'h-9 rounded-lg text-xs font-mono transition-all relative overflow-hidden cursor-pointer',
+                              targetDate === d
+                                ? 'bg-emerald-950 text-white shadow-md z-10 scale-105 font-bold'
+                                : 'hover:bg-slate-100',
+                              (d + 5) % 7 === 0 || (d + 5) % 7 === 1 ? 'opacity-90 font-bold' : ''
                             )}
                           >
                             {d}
@@ -1289,15 +1413,20 @@ export const GestaoServicosExtras: React.FC<GestaoServicosExtrasProps> = ({
                         </div>
                         <div className="space-y-2">
                           <div className="flex justify-between bg-emerald-50 p-2 rounded-lg border border-emerald-100">
-                            <span className="text-[10px] font-bold uppercase text-emerald-800">Serviço Dia:</span>
+                            <span className="text-[10px] font-bold uppercase text-emerald-800">
+                              Serviço Dia:
+                            </span>
                             <span className="font-mono font-bold text-emerald-900">
-                              Grupo {pdfData.assignments.find(a => a.day === targetDate)?.dayShift || '?'}
+                              Grupo {pdfData.assignments.find((a) => a.day === targetDate)?.dayShift || '?'}
                             </span>
                           </div>
                           <div className="flex justify-between bg-blue-50 p-2 rounded-lg border border-blue-100">
-                            <span className="text-[10px] font-bold uppercase text-blue-800">Serviço Noite:</span>
+                            <span className="text-[10px] font-bold uppercase text-blue-800">
+                              Serviço Noite:
+                            </span>
                             <span className="font-mono font-bold text-blue-900">
-                              Grupo {pdfData.assignments.find(a => a.day === targetDate)?.nightShift || '?'}
+                              Grupo{' '}
+                              {pdfData.assignments.find((a) => a.day === targetDate)?.nightShift || '?'}
                             </span>
                           </div>
                         </div>
@@ -1313,7 +1442,9 @@ export const GestaoServicosExtras: React.FC<GestaoServicosExtrasProps> = ({
                           <p className="text-xs font-bold text-emerald-950 uppercase">
                             Aptos para o Serviço Extra — Dia {targetDate}
                           </p>
-                          <p className="text-[10px] opacity-60">Militares que cumpriram o descanso regulamentar.</p>
+                          <p className="text-[10px] opacity-60">
+                            Militares que cumpriram o descanso regulamentar.
+                          </p>
                         </div>
                       </div>
 
@@ -1330,23 +1461,37 @@ export const GestaoServicosExtras: React.FC<GestaoServicosExtrasProps> = ({
                           className="px-3 py-1.5 bg-amber-600 text-white rounded-lg text-xs font-semibold hover:bg-amber-700 transition-all flex items-center gap-1.5 shadow-2xs cursor-pointer"
                         >
                           <CalendarPlus size={13} />
-                          Atribuir Extra Futuro ({selectedSoldierNames.length > 0 ? selectedSoldierNames.length : getAvailableSoldiers().length})
+                          Atribuir Extra Futuro (
+                          {selectedSoldierNames.length > 0
+                            ? selectedSoldierNames.length
+                            : getAvailableSoldiers().length}
+                          )
                         </button>
                       </div>
                     </div>
 
                     <div className="flex items-center justify-between bg-white p-2 rounded-xl border border-line shadow-xs">
                       <div className="flex gap-1 overflow-x-auto">
-                        {(['GERAL', 'SOLO', 'FT', '24H', 'ADMIN'] as const).map(tab => (
-                          <button 
+                        {(['GERAL', 'SOLO', 'FT', '24H', 'ADMIN'] as const).map((tab) => (
+                          <button
                             key={tab}
                             onClick={() => setPdfSubTab(tab)}
                             className={cn(
-                              "px-3 py-1 text-[10px] font-bold rounded-md transition-all cursor-pointer",
-                              pdfSubTab === tab ? "bg-emerald-950 text-white shadow-xs" : "opacity-60 hover:opacity-100"
+                              'px-3 py-1 text-[10px] font-bold rounded-md transition-all cursor-pointer',
+                              pdfSubTab === tab
+                                ? 'bg-emerald-950 text-white shadow-xs'
+                                : 'opacity-60 hover:opacity-100'
                             )}
                           >
-                            {tab === 'GERAL' ? 'VISÃO GERAL' : tab === 'SOLO' ? 'ESCALA SOLO (12H)' : tab === 'FT' ? 'FORÇA TÁTICA' : tab === '24H' ? 'SERVIÇO (24H)' : 'ADM BATALHÃO'}
+                            {tab === 'GERAL'
+                              ? 'VISÃO GERAL'
+                              : tab === 'SOLO'
+                              ? 'ESCALA SOLO (12H)'
+                              : tab === 'FT'
+                              ? 'FORÇA TÁTICA'
+                              : tab === '24H'
+                              ? 'SERVIÇO (24H)'
+                              : 'ADM BATALHÃO'}
                           </button>
                         ))}
                       </div>
@@ -1354,20 +1499,22 @@ export const GestaoServicosExtras: React.FC<GestaoServicosExtrasProps> = ({
                         {getAvailableSoldiers().length} pronto(s)
                       </span>
                     </div>
-                    
+
                     <div className="grid gap-2">
                       {getAvailableSoldiers().map((s, i) => {
-                        const isSelected = selectedSoldierNames.some(p => cleanName(p) === cleanName(s.name));
+                        const isSelected = selectedSoldierNames.some(
+                          (p) => cleanName(p) === cleanName(s.name)
+                        );
                         const hasFuture = s.futureExtras && s.futureExtras.length > 0;
                         return (
-                          <div 
-                            key={i} 
+                          <div
+                            key={i}
                             onClick={() => toggleSelectSoldier(s.name)}
                             className={cn(
-                              "flex items-center justify-between p-3.5 rounded-xl border transition-all cursor-pointer shadow-xs",
-                              isSelected 
-                                ? "border-amber-400 bg-amber-50/80 hover:bg-amber-100/90" 
-                                : "bg-white border-line/60 hover:border-emerald-900/60 hover:bg-slate-50/70 group"
+                              'flex items-center justify-between p-3.5 rounded-xl border transition-all cursor-pointer shadow-xs',
+                              isSelected
+                                ? 'border-amber-400 bg-amber-50/80 hover:bg-amber-100/90'
+                                : 'bg-white border-line/60 hover:border-emerald-900/60 hover:bg-slate-50/70 group'
                             )}
                           >
                             <div className="flex items-center gap-3">
@@ -1380,22 +1527,34 @@ export const GestaoServicosExtras: React.FC<GestaoServicosExtrasProps> = ({
                                 }}
                                 className="w-4 h-4 rounded text-amber-600 focus:ring-amber-500/20 border-line cursor-pointer"
                               />
-                              <div className={cn(
-                                "w-8 h-8 rounded-full flex items-center justify-center text-[10px] font-bold font-mono transition-colors",
-                                isSelected 
-                                  ? "bg-amber-100 text-amber-900" 
-                                  : "bg-emerald-50 text-emerald-900 group-hover:bg-emerald-950 group-hover:text-white"
-                              )}>
+                              <div
+                                className={cn(
+                                  'w-8 h-8 rounded-full flex items-center justify-center text-[10px] font-bold font-mono transition-colors',
+                                  isSelected
+                                    ? 'bg-amber-100 text-amber-900'
+                                    : 'bg-emerald-50 text-emerald-900 group-hover:bg-emerald-950 group-hover:text-white'
+                                )}
+                              >
                                 {s.group}
                               </div>
                               <div>
-                                <p className="text-xs font-bold leading-none capitalize text-ink">{s.rank} {s.name.toLowerCase()}</p>
+                                <p className="text-xs font-bold leading-none capitalize text-ink">
+                                  {s.rank} {s.name.toLowerCase()}
+                                </p>
                                 <div className="flex flex-wrap items-center gap-1.5 mt-1">
                                   {s.workedDayYesterday && (
-                                    <span className="px-1.5 py-0.5 bg-emerald-950 text-white rounded text-[8px] font-bold">APTO EXTRA</span>
+                                    <span className="px-1.5 py-0.5 bg-emerald-950 text-white rounded text-[8px] font-bold">
+                                      APTO EXTRA
+                                    </span>
                                   )}
                                   <p className="text-[10px] opacity-50 font-mono">
-                                    {s.type === 'FT' ? 'Força Tática' : s.type === '24H' ? 'Serviço 24h' : s.type === 'ADMIN' ? 'Adm Batalhão' : 'Escala Solo'}
+                                    {s.type === 'FT'
+                                      ? 'Força Tática'
+                                      : s.type === '24H'
+                                      ? 'Serviço 24h'
+                                      : s.type === 'ADMIN'
+                                      ? 'Adm Batalhão'
+                                      : 'Escala Solo'}
                                   </p>
                                   {hasFuture && (
                                     <span className="inline-flex items-center gap-1 px-1.5 py-0.2 bg-amber-100 text-amber-900 rounded text-[9px] font-bold border border-amber-300">
@@ -1408,12 +1567,14 @@ export const GestaoServicosExtras: React.FC<GestaoServicosExtrasProps> = ({
                             </div>
                             <div className="flex flex-col items-end gap-1">
                               {s.lastExtra ? (
-                                <span className={cn(
-                                  "text-[9px] font-mono px-2 py-0.5 rounded-full border",
-                                  isSelected 
-                                    ? "text-amber-800 bg-amber-100 border-amber-200" 
-                                    : "text-amber-700 bg-amber-50 border-amber-100"
-                                )}>
+                                <span
+                                  className={cn(
+                                    'text-[9px] font-mono px-2 py-0.5 rounded-full border',
+                                    isSelected
+                                      ? 'text-amber-800 bg-amber-100 border-amber-200'
+                                      : 'text-amber-700 bg-amber-50 border-amber-100'
+                                  )}
+                                >
                                   Último: {formatDate(s.lastExtra)}
                                 </span>
                               ) : (
@@ -1444,7 +1605,8 @@ export const GestaoServicosExtras: React.FC<GestaoServicosExtrasProps> = ({
                       </h3>
                     </div>
                     <p className="text-xs text-ink/70 mt-1">
-                      Militares organizados automaticamente por tempo decorrido do último extra — <strong>do maior tempo (maior prioridade) para o menor</strong>.
+                      Militares organizados automaticamente por tempo decorrido do último extra —{' '}
+                      <strong>do maior tempo (maior prioridade) para o menor</strong>.
                     </p>
                   </div>
 
@@ -1487,15 +1649,21 @@ export const GestaoServicosExtras: React.FC<GestaoServicosExtrasProps> = ({
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 p-3 bg-amber-50/50 rounded-xl border border-amber-200/60 text-xs">
                       <div className="flex items-center justify-between sm:justify-start sm:gap-2">
                         <span className="text-ink/60 font-medium">Total Selecionados:</span>
-                        <span className="font-bold text-amber-900 font-mono">{getSelectedSoldiersOrdered().length}</span>
+                        <span className="font-bold text-amber-900 font-mono">
+                          {getSelectedSoldiersOrdered().length}
+                        </span>
                       </div>
                       <div className="flex items-center justify-between sm:justify-start sm:gap-2">
                         <span className="text-ink/60 font-medium">Sem Extra (Prioridade 1):</span>
-                        <span className="font-bold text-emerald-800 font-mono">{getSelectedSoldiersOrdered().filter(s => s.lastService === null).length}</span>
+                        <span className="font-bold text-emerald-800 font-mono">
+                          {getSelectedSoldiersOrdered().filter((s) => s.lastService === null).length}
+                        </span>
                       </div>
                       <div className="flex items-center justify-between sm:justify-start sm:gap-2">
                         <span className="text-ink/60 font-medium">Com Histórico de Extra:</span>
-                        <span className="font-bold text-amber-800 font-mono">{getSelectedSoldiersOrdered().filter(s => s.lastService !== null).length}</span>
+                        <span className="font-bold text-amber-800 font-mono">
+                          {getSelectedSoldiersOrdered().filter((s) => s.lastService !== null).length}
+                        </span>
                       </div>
                     </div>
 
@@ -1517,15 +1685,21 @@ export const GestaoServicosExtras: React.FC<GestaoServicosExtrasProps> = ({
                                 {idx + 1}º
                               </span>
                               <div>
-                                <h4 className="font-bold text-ink text-sm uppercase leading-tight">{soldier.name}</h4>
+                                <h4 className="font-bold text-ink text-sm uppercase leading-tight">
+                                  {soldier.name}
+                                </h4>
                                 <div className="flex flex-wrap items-center gap-2 mt-1">
                                   {soldier.history && soldier.history.length > 0 ? (
                                     <span className="text-[10px] text-ink/50 font-mono">
-                                      Escalas: {soldier.history.map(h => h.original).slice(-3).join(', ')}
+                                      Escalas:{' '}
+                                      {soldier.history
+                                        .map((h) => h.original)
+                                        .slice(-3)
+                                        .join(', ')}
                                     </span>
                                   ) : (
                                     <span className="text-[10px] text-emerald-700 font-medium">
-                                      🌟 Prioridade Máxima na Fila
+                                      Prioridade Máxima na Fila
                                     </span>
                                   )}
                                   {hasFuture && (
@@ -1540,20 +1714,28 @@ export const GestaoServicosExtras: React.FC<GestaoServicosExtrasProps> = ({
 
                             <div className="flex items-center justify-between sm:justify-end gap-4 border-t sm:border-t-0 pt-2 sm:pt-0 border-amber-200/50">
                               <div className="text-left sm:text-right">
-                                <div className={cn(
-                                  "inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-mono font-bold tracking-tight",
-                                  !soldier.lastService 
-                                    ? "bg-emerald-100 text-emerald-900 border border-emerald-300" 
-                                    : "bg-amber-100 text-amber-950 border border-amber-300"
-                                )}>
-                                  <Clock size={13} className={!soldier.lastService ? "text-emerald-700" : "text-amber-700"} />
+                                <div
+                                  className={cn(
+                                    'inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-mono font-bold tracking-tight',
+                                    !soldier.lastService
+                                      ? 'bg-emerald-100 text-emerald-900 border border-emerald-300'
+                                      : 'bg-amber-100 text-amber-950 border border-amber-300'
+                                  )}
+                                >
+                                  <Clock
+                                    size={13}
+                                    className={!soldier.lastService ? 'text-emerald-700' : 'text-amber-700'}
+                                  />
                                   {getTimeAgo(soldier.lastService)}
                                 </div>
                                 <p className="text-[10px] text-ink/50 mt-1 font-mono">
-                                  Data do último extra: <strong className="text-ink/80">{formatDate(soldier.lastService)}</strong>
+                                  Data do último extra:{' '}
+                                  <strong className="text-ink/80">
+                                    {formatDate(soldier.lastService)}
+                                  </strong>
                                 </p>
                               </div>
-                              
+
                               <button
                                 onClick={() => toggleSelectSoldier(soldier.rawName)}
                                 title="Remover militar da lista"
@@ -1572,7 +1754,8 @@ export const GestaoServicosExtras: React.FC<GestaoServicosExtrasProps> = ({
                     <CalendarCheck size={44} className="mx-auto text-amber-600/40 mb-3" />
                     <h4 className="text-base font-bold text-amber-950">Nenhum militar selecionado</h4>
                     <p className="text-xs text-amber-900/70 max-w-md mx-auto mt-2 leading-relaxed">
-                      Navegue pelas abas <strong>"Antiguidade"</strong>, <strong>"Alfabética"</strong> ou <strong>"Disponibilidade (PDF)"</strong> e marque os militares que deseja organizar ou atribuir datas futuras de escala extra.
+                      Navegue pelas abas <strong>"Antiguidade"</strong>, <strong>"Alfabética"</strong> ou{' '}
+                      <strong>"Disponibilidade (PDF)"</strong> e marque os militares que deseja organizar ou atribuir datas futuras de escala extra.
                     </p>
                   </div>
                 )}
@@ -1584,11 +1767,19 @@ export const GestaoServicosExtras: React.FC<GestaoServicosExtrasProps> = ({
               <div className="flex flex-col sm:flex-row sm:items-center justify-between bg-white p-3 rounded-xl border border-line shadow-xs gap-3">
                 <div className="flex items-center gap-3">
                   <button
-                    onClick={selectedSoldierNames.length === (activeTab === 'ranking' ? rankingData.length : filteredData.length) && rankingData.length > 0 ? handleDeselectAllVisible : handleSelectAllVisible}
+                    onClick={
+                      selectedSoldierNames.length ===
+                        (activeTab === 'ranking' ? rankingData.length : filteredData.length) &&
+                      rankingData.length > 0
+                        ? handleDeselectAllVisible
+                        : handleSelectAllVisible
+                    }
                     className="flex items-center gap-2 px-3 py-1.5 bg-slate-50 border border-line rounded-lg text-xs font-semibold text-ink hover:bg-slate-100 transition-all cursor-pointer"
                   >
                     <CheckSquare size={14} className="text-emerald-900" />
-                    {selectedSoldierNames.length > 0 ? "Selecionar Todos" : "Selecionar Todos Visíveis"}
+                    {selectedSoldierNames.length > 0
+                      ? 'Selecionar Todos'
+                      : 'Selecionar Todos Visíveis'}
                   </button>
 
                   {selectedSoldierNames.length > 0 && (
@@ -1603,7 +1794,8 @@ export const GestaoServicosExtras: React.FC<GestaoServicosExtrasProps> = ({
 
                 <div className="flex items-center gap-2 self-end sm:self-auto">
                   <span className="text-xs text-ink/60 font-mono">
-                    <strong>{selectedSoldierNames.length}</strong> selecionado(s) de <strong>{filteredData.length}</strong> no filtro
+                    <strong>{selectedSoldierNames.length}</strong> selecionado(s) de{' '}
+                    <strong>{filteredData.length}</strong> no filtro
                   </span>
 
                   <button
@@ -1632,11 +1824,16 @@ export const GestaoServicosExtras: React.FC<GestaoServicosExtrasProps> = ({
                 <span className="hidden md:block">Histórico de Escalas</span>
                 <span>Tempo Decorrido</span>
               </div>
-              
+
               {/* Soldier List Items */}
               <AnimatePresence mode="popLayout">
-                {(activeTab === 'ranking' ? rankingData : [...filteredData].sort((a,b) => a.name.localeCompare(b.name))).map((soldier, idx) => {
-                  const isSelected = selectedSoldierNames.some(p => cleanName(p) === cleanName(soldier.name));
+                {(activeTab === 'ranking'
+                  ? rankingData
+                  : [...filteredData].sort((a, b) => a.name.localeCompare(b.name))
+                ).map((soldier, idx) => {
+                  const isSelected = selectedSoldierNames.some(
+                    (p) => cleanName(p) === cleanName(soldier.name)
+                  );
                   const hasFuture = soldier.futureExtras && soldier.futureExtras.length > 0;
                   return (
                     <motion.div
@@ -1647,10 +1844,10 @@ export const GestaoServicosExtras: React.FC<GestaoServicosExtrasProps> = ({
                       transition={{ delay: Math.min(idx * 0.01, 0.2) }}
                       onClick={() => toggleSelectSoldier(soldier.name)}
                       className={cn(
-                        "p-4 rounded-xl flex items-center justify-between transition-all cursor-pointer shadow-xs border",
+                        'p-4 rounded-xl flex items-center justify-between transition-all cursor-pointer shadow-xs border',
                         isSelected
-                          ? "border-amber-400 bg-amber-50/70 hover:bg-amber-100"
-                          : "bg-white border-line/60 hover:border-emerald-950 hover:bg-emerald-50/20 group"
+                          ? 'border-amber-400 bg-amber-50/70 hover:bg-amber-100'
+                          : 'bg-white border-line/60 hover:border-emerald-950 hover:bg-emerald-50/20 group'
                       )}
                     >
                       <div className="flex items-center gap-3 flex-1">
@@ -1663,24 +1860,28 @@ export const GestaoServicosExtras: React.FC<GestaoServicosExtrasProps> = ({
                           }}
                           className="w-4 h-4 rounded text-amber-600 focus:ring-amber-500/20 border-line cursor-pointer"
                         />
-                        <div className={cn(
-                          "w-9 h-9 rounded-full flex items-center justify-center font-mono text-xs font-bold transition-colors shrink-0",
-                          isSelected 
-                            ? "bg-amber-100 text-amber-900" 
-                            : "bg-slate-100 text-slate-800 group-hover:bg-emerald-950 group-hover:text-white"
-                        )}>
+                        <div
+                          className={cn(
+                            'w-9 h-9 rounded-full flex items-center justify-center font-mono text-xs font-bold transition-colors shrink-0',
+                            isSelected
+                              ? 'bg-amber-100 text-amber-900'
+                              : 'bg-slate-100 text-slate-800 group-hover:bg-emerald-950 group-hover:text-white'
+                          )}
+                        >
                           {idx + 1}
                         </div>
                         <div className="max-w-[200px] md:max-w-none">
-                          <h3 className="font-bold tracking-tight text-xs sm:text-sm truncate md:whitespace-normal">{soldier.name}</h3>
-                          
-                          {/* Future Extra Badge */}
+                          <h3 className="font-bold tracking-tight text-xs sm:text-sm truncate md:whitespace-normal">
+                            {soldier.name}
+                          </h3>
+
                           {hasFuture ? (
                             <div className="flex items-center gap-1.5 mt-1">
                               <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-950 border border-amber-300">
                                 <CalendarPlus size={11} className="text-amber-700" />
                                 Extra Futuro: {soldier.futureExtras![0].original}
-                                {soldier.futureExtras!.length > 1 && ` (+${soldier.futureExtras!.length - 1})`}
+                                {soldier.futureExtras!.length > 1 &&
+                                  ` (+${soldier.futureExtras!.length - 1})`}
                               </span>
                             </div>
                           ) : (
@@ -1696,29 +1897,43 @@ export const GestaoServicosExtras: React.FC<GestaoServicosExtrasProps> = ({
                         {soldier.history.length > 0 ? (
                           <>
                             {soldier.history.slice(-4).map((h, i) => (
-                              <span key={i} className={cn(
-                                "px-2 py-0.5 rounded text-[10px] font-mono",
-                                h.isFuture 
-                                  ? "bg-amber-100 text-amber-900 border border-amber-300 font-bold" 
-                                  : "bg-slate-100 text-slate-700"
-                              )}>
+                              <span
+                                key={i}
+                                className={cn(
+                                  'px-2 py-0.5 rounded text-[10px] font-mono',
+                                  h.isFuture
+                                    ? 'bg-amber-100 text-amber-900 border border-amber-300 font-bold'
+                                    : 'bg-slate-100 text-slate-700'
+                                )}
+                              >
                                 {h.original}
                               </span>
                             ))}
-                            {soldier.history.length > 4 && <span className="text-[10px] opacity-40">+{soldier.history.length - 4}</span>}
+                            {soldier.history.length > 4 && (
+                              <span className="text-[10px] opacity-40">
+                                +{soldier.history.length - 4}
+                              </span>
+                            )}
                           </>
                         ) : (
-                          <span className="text-[10px] opacity-30 italic">Sem registros anteriores</span>
+                          <span className="text-[10px] opacity-30 italic">
+                            Sem registros anteriores
+                          </span>
                         )}
                       </div>
 
                       {/* Time Ago & Last Service */}
                       <div className="flex flex-col items-end min-w-[140px]">
-                        <div className={cn(
-                          "flex items-center gap-1.5 font-mono text-xs font-bold",
-                          isSelected ? "text-amber-800" : ""
-                        )}>
-                          <Clock size={12} className={!soldier.lastService ? "text-blue-500" : "text-amber-500"} />
+                        <div
+                          className={cn(
+                            'flex items-center gap-1.5 font-mono text-xs font-bold',
+                            isSelected ? 'text-amber-800' : ''
+                          )}
+                        >
+                          <Clock
+                            size={12}
+                            className={!soldier.lastService ? 'text-blue-500' : 'text-amber-500'}
+                          />
                           {getTimeAgo(soldier.lastService)}
                         </div>
                         <div className="text-[10px] opacity-40 mt-0.5 uppercase font-mono">
@@ -1754,7 +1969,9 @@ export const GestaoServicosExtras: React.FC<GestaoServicosExtrasProps> = ({
               <span className="w-6 h-6 rounded-full bg-amber-500 text-white font-bold text-xs flex items-center justify-center">
                 {selectedSoldierNames.length}
               </span>
-              <span className="text-xs font-medium hidden sm:inline">militar(es) selecionado(s)</span>
+              <span className="text-xs font-medium hidden sm:inline">
+                militar(es) selecionado(s)
+              </span>
             </div>
 
             <div className="flex items-center gap-2">
@@ -1809,7 +2026,7 @@ export const GestaoServicosExtras: React.FC<GestaoServicosExtrasProps> = ({
         )}
       </AnimatePresence>
 
-      {/* Action Notification Toast (Success / Warning / Error) */}
+      {/* Action Notification Toast */}
       <AnimatePresence>
         {toastNotification && (
           <motion.div
@@ -1817,10 +2034,10 @@ export const GestaoServicosExtras: React.FC<GestaoServicosExtrasProps> = ({
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: -20, scale: 0.95 }}
             className={cn(
-              "fixed top-6 right-6 z-50 px-4 py-3 rounded-xl shadow-xl flex items-start gap-2.5 text-xs font-medium max-w-md border",
-              toastNotification.type === 'success' && "bg-emerald-900 text-white border-emerald-700",
-              toastNotification.type === 'warning' && "bg-amber-900 text-white border-amber-700",
-              toastNotification.type === 'error' && "bg-red-900 text-white border-red-700"
+              'fixed top-6 right-6 z-50 px-4 py-3 rounded-xl shadow-xl flex items-start gap-2.5 text-xs font-medium max-w-md border',
+              toastNotification.type === 'success' && 'bg-emerald-900 text-white border-emerald-700',
+              toastNotification.type === 'warning' && 'bg-amber-900 text-white border-amber-700',
+              toastNotification.type === 'error' && 'bg-red-900 text-white border-red-700'
             )}
           >
             {toastNotification.type === 'success' ? (
@@ -1830,28 +2047,23 @@ export const GestaoServicosExtras: React.FC<GestaoServicosExtrasProps> = ({
             )}
             <div className="flex-1">
               <p className="font-bold">
-                {toastNotification.type === 'success' ? "Sucesso!" : toastNotification.type === 'warning' ? "Aviso da Planilha" : "Erro"}
+                {toastNotification.type === 'success'
+                  ? 'Sucesso!'
+                  : toastNotification.type === 'warning'
+                  ? 'Aviso'
+                  : 'Erro'}
               </p>
               <p className="mt-0.5 opacity-90">{toastNotification.message}</p>
             </div>
-            <button 
+            <button
               onClick={() => setToastNotification(null)}
               className="text-white/60 hover:text-white p-0.5 cursor-pointer"
             >
-              <Check size={14} />
+              <X size={14} />
             </button>
           </motion.div>
         )}
       </AnimatePresence>
-
-      {/* Google Sheets API Config Modal */}
-      <GoogleSheetsConfigModal
-        isOpen={isConfigModalOpen}
-        onClose={() => setIsConfigModalOpen(false)}
-        onSyncSuccess={() => syncWithGoogleSpreadsheet(true)}
-        currentStatus={apiStatus}
-        statusMessage={apiMessage}
-      />
 
       {/* Atribuir Extra Futuro Modal */}
       <AtribuirExtraFuturoModal
@@ -1861,11 +2073,11 @@ export const GestaoServicosExtras: React.FC<GestaoServicosExtrasProps> = ({
         onConfirm={handleAssignFutureExtra}
         isSubmitting={isSubmittingExtra}
         filterDescription={
-          selectedSoldierNames.length > 0 
+          selectedSoldierNames.length > 0
             ? `${selectedSoldierNames.length} militar(es) selecionado(s)`
-            : (activeTab === 'pdf' 
-                ? `${getAvailableSoldiers().length} aptos no dia ${targetDate}` 
-                : `${filteredData.length} militar(es) no filtro atual`)
+            : activeTab === 'pdf'
+            ? `${getAvailableSoldiers().length} aptos no dia ${targetDate}`
+            : `${filteredData.length} militar(es) no filtro atual`
         }
       />
     </div>

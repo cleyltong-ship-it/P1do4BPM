@@ -118,7 +118,7 @@ export const AtribuirExtraFuturoModal: React.FC<AtribuirExtraFuturoModalProps> =
             <div>
               <h3 className="text-base font-bold text-ink">Atribuir Data Futura de Extra</h3>
               <p className="text-xs text-ink/60">
-                Adicionar automaticamente à planilha e atualizar fila de prioridades
+                Registrar no histórico dos militares e atualizar fila de prioridades
               </p>
             </div>
           </div>
@@ -253,9 +253,9 @@ export const AtribuirExtraFuturoModal: React.FC<AtribuirExtraFuturoModalProps> =
           <div className="p-3 bg-emerald-50/70 border border-emerald-200/80 rounded-xl text-[11px] text-emerald-900 flex items-start gap-2">
             <CloudUpload size={16} className="text-emerald-700 shrink-0 mt-0.5" />
             <div>
-              <span className="font-bold">Gravação Automática na Planilha:</span>
+              <span className="font-bold">Gravação na Nuvem e Exportação Excel:</span>
               <p className="opacity-90 mt-0.5">
-                Esta ação grava imediatamente a data <strong>{formattedSelectedDate}</strong> no histórico dos militares selecionados e dispara o envio via API para a planilha Google vinculada.
+                Esta ação registra a data <strong>{formattedSelectedDate}</strong> na fila dos militares selecionados e sincroniza com o sistema, podendo ser exportada em planilha Excel a qualquer momento.
               </p>
             </div>
           </div>
@@ -278,12 +278,12 @@ export const AtribuirExtraFuturoModal: React.FC<AtribuirExtraFuturoModalProps> =
               {isSubmitting ? (
                 <>
                   <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
-                  Salvando na Planilha...
+                  Salvando...
                 </>
               ) : (
                 <>
                   <CalendarPlus size={15} />
-                  Atribuir e Salvar na Planilha
+                  Confirmar e Atribuir Extra
                 </>
               )}
             </button>

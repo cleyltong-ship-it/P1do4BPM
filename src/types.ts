@@ -197,6 +197,7 @@ export interface DispensaMedicaLTS {
   medicoOuJunta?: string; // Nome do médico ou CRM ou JMS
   situacao: 'Em Andamento' | 'Concluída' | 'Prevista';
   observacoes?: string;
+  homologada?: boolean;
   documentoOrigem?: string; // Nome do arquivo PDF ou JPG anexado
   documentoUrl?: string; // URL de download no Firebase Storage
   storagePath?: string; // Caminho no bucket do Firebase Storage

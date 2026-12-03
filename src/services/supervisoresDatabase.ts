@@ -11,6 +11,11 @@ export const POSTOS_OFICIAIS: PostoGraduacao[] = [
   '2º Ten',
 ];
 
+export const POSTOS_SUPERVISORES: PostoGraduacao[] = [
+  ...POSTOS_OFICIAIS,
+  'Subten',
+];
+
 export function isOficialPosto(posto: string): boolean {
   const norm = (posto || '').trim().toLowerCase();
   return [

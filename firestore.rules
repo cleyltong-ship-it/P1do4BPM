@@ -56,7 +56,7 @@ service cloud.firestore {
     }
 
     function isValidOficialPosto(val) {
-      return val is string && val in ['Cel', 'Ten-Cel', 'Maj', 'Cap', '1º Ten', '2º Ten'];
+      return val is string && val in ['Cel', 'Ten-Cel', 'Maj', 'Cap', '1º Ten', '2º Ten', 'Subten'];
     }
 
     function isValidVagaCount(val) {
@@ -162,7 +162,7 @@ service cloud.firestore {
           'ownerId', 'matricula', 'nome', 'nomeGuerra', 'postoGraduacao',
           'tipo', 'diasAfastamento', 'dataInicio', 'dataFimPrevista',
           'cid', 'descricaoCid', 'medicoOuJunta', 'situacao',
-          'observacoes', 'documentoOrigem', 'documentoUrl', 'storagePath',
+          'observacoes', 'homologada', 'documentoOrigem', 'documentoUrl', 'storagePath',
           'criadoEm', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.ownerId)
@@ -179,6 +179,7 @@ service cloud.firestore {
         && isOptionalBoundedString(data, 'medicoOuJunta', 150)
         && (data.situacao is string && data.situacao in ['Em Andamento', 'Concluída', 'Prevista'])
         && isOptionalBoundedString(data, 'observacoes', 500)
+        && (!('homologada' in data) || data.homologada is bool)
         && isOptionalBoundedString(data, 'documentoOrigem', 160)
         && isOptionalBoundedString(data, 'documentoUrl', 1000)
         && isOptionalBoundedString(data, 'storagePath', 300)
@@ -387,10 +388,10 @@ service cloud.firestore {
           (existing().situacao != 'Concluída' && incoming().diff(existing()).affectedKeys().hasOnly([
             'matricula', 'nome', 'nomeGuerra', 'postoGraduacao', 'tipo',
             'diasAfastamento', 'dataInicio', 'dataFimPrevista', 'cid',
-            'descricaoCid', 'medicoOuJunta', 'situacao', 'observacoes',
+            'descricaoCid', 'medicoOuJunta', 'situacao', 'observacoes', 'homologada',
             'documentoOrigem', 'documentoUrl', 'storagePath', 'updatedAt'
           ])) ||
-          (existing().situacao == 'Concluída' && incoming().diff(existing()).affectedKeys().hasOnly(['observacoes', 'updatedAt']))
+          (existing().situacao == 'Concluída' && incoming().diff(existing()).affectedKeys().hasOnly(['observacoes', 'homologada', 'updatedAt']))
         );
       allow delete: if isValidId(dispensaId) && isOwner(existing().ownerId);
     }

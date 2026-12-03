@@ -288,6 +288,9 @@
           "type": "string",
           "maxLength": 500
         },
+        "homologada": {
+          "type": "boolean"
+        },
         "documentoOrigem": {
           "type": "string",
           "maxLength": 160
@@ -347,7 +350,7 @@
         },
         "postoGraduacao": {
           "type": "string",
-          "enum": ["Cel", "Ten-Cel", "Maj", "Cap", "1º Ten", "2º Ten"]
+          "enum": ["Cel", "Ten-Cel", "Maj", "Cap", "1º Ten", "2º Ten", "Subten"]
         },
         "nomeGuerra": {
           "type": "string",

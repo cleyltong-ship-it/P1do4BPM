@@ -28,7 +28,6 @@ import {
   PrevisaoFerias,
   QuadroOficial,
   QuadroVagasClassificacao,
-  SoldierService,
   SupervisorOficial,
 } from './types';
 import {
@@ -74,9 +73,7 @@ import {
   subscribeQuadroVagas,
   fsSaveQuadroVagas,
   getClassificacaoAutomatica,
-  subscribeExtrasRegistros,
 } from './services/firestoreSyncService';
-import { loadLocalExtrasData } from './services/googleSheetsExtrasService';
 import {
   INITIAL_EFETIVO,
   getEfetivo,
@@ -172,7 +169,6 @@ export default function App() {
   const [ferias, setFerias] = useState<PrevisaoFerias[]>([]);
   const [dispensas, setDispensas] = useState<DispensaMedicaLTS[]>([]);
   const [supervisores, setSupervisores] = useState<SupervisorOficial[]>([]);
-  const [extrasRegistros, setExtrasRegistros] = useState<SoldierService[]>(() => loadLocalExtrasData() || []);
   const [quadroVagas, setQuadroVagas] = useState<QuadroVagasClassificacao>(() => ({
     ...DEFAULT_QUADRO_VAGAS,
   }));
@@ -242,7 +238,6 @@ export default function App() {
     let unsubDispensas: (() => void) | undefined;
     let unsubSups: (() => void) | undefined;
     let unsubQuadroVagas: (() => void) | undefined;
-    let unsubExtras: (() => void) | undefined;
 
     const initCloud = async () => {
       try {
@@ -295,15 +290,6 @@ export default function App() {
         unsubQuadroVagas = subscribeQuadroVagas(user.uid, (vagas) => {
           setQuadroVagas(vagas);
         });
-
-        unsubExtras = subscribeExtrasRegistros(user.uid, (items) => {
-          if (items.length > 0) {
-            setExtrasRegistros(items);
-          } else {
-            const cached = loadLocalExtrasData();
-            if (cached && cached.length > 0) setExtrasRegistros(cached);
-          }
-        });
       } catch (err: any) {
         console.error('Erro ao conectar Firestore:', err);
         const msg = String(err?.message || '');
@@ -325,7 +311,6 @@ export default function App() {
       unsubDispensas?.();
       unsubSups?.();
       unsubQuadroVagas?.();
-      unsubExtras?.();
     };
   }, [authReady, user, isEmailVerified, emailVerifiedTick]);
 
@@ -1536,7 +1521,6 @@ export default function App() {
                 ferias={ferias}
                 dispensas={dispensas}
                 supervisores={supervisores}
-                extras={extrasRegistros}
                 quadroVagas={quadroVagas}
                 onNavigateToExtras={() => setMainTab('extras')}
                 onNavigateToEfetivo={() => setMainTab('efetivo')}

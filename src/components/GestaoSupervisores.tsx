@@ -19,7 +19,7 @@ import {
 } from 'lucide-react';
 import { EfetivoMilitar, PostoGraduacao, SupervisorOficial } from '../types';
 import {
-  POSTOS_OFICIAIS,
+  POSTOS_SUPERVISORES,
   calcularDiasSemOperacao,
   isComandanteOuSubcomandante,
 } from '../services/supervisoresDatabase';
@@ -60,10 +60,12 @@ const POSTO_PESO: Record<string, number> = {
   Cap: 4,
   '1º Ten': 5,
   '2º Ten': 6,
+  Subten: 7,
 };
 
 export const GestaoSupervisores: React.FC<GestaoSupervisoresProps> = ({
   supervisores,
+  efetivo,
   onAddOficial,
   onUpdateOficial,
   onDeleteOficial,
@@ -105,6 +107,63 @@ export const GestaoSupervisores: React.FC<GestaoSupervisoresProps> = ({
   // Confirmação inline de remoção
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [isGeneratingPdf, setIsGeneratingPdf] = useState(false);
+
+  // Modal: Incluir Subtenentes do Efetivo
+  const [isSubtenModalOpen, setIsSubtenModalOpen] = useState(false);
+  const [subtenSearch, setSubtenSearch] = useState('');
+
+  const subtenentesEfetivo = useMemo(
+    () =>
+      efetivo
+        .filter((m) => m.postoGraduacao === 'Subten')
+        .sort((a, b) =>
+          (a.nomeGuerra || a.nomeCompleto).localeCompare(b.nomeGuerra || b.nomeCompleto, 'pt-BR')
+        ),
+    [efetivo]
+  );
+
+  const findSupervisorForSubten = (m: EfetivoMilitar): SupervisorOficial | undefined => {
+    const mat = (m.matricula || '').trim().toLowerCase();
+    const nome = (m.nomeGuerra || '').trim().toUpperCase();
+    return supervisores.find(
+      (s) =>
+        (mat && s.matricula.trim().toLowerCase() === mat) ||
+        (s.postoGraduacao === 'Subten' && nome && s.nomeGuerra.trim().toUpperCase() === nome)
+    );
+  };
+
+  const subtenIncludedCount = useMemo(
+    () => subtenentesEfetivo.filter((m) => Boolean(findSupervisorForSubten(m))).length,
+    [subtenentesEfetivo, supervisores]
+  );
+
+  const filteredSubtenentes = useMemo(() => {
+    const q = subtenSearch.trim().toLowerCase();
+    if (!q) return subtenentesEfetivo;
+    return subtenentesEfetivo.filter(
+      (m) =>
+        (m.nomeGuerra || '').toLowerCase().includes(q) ||
+        (m.nomeCompleto || '').toLowerCase().includes(q) ||
+        (m.matricula || '').toLowerCase().includes(q) ||
+        (m.funcao || '').toLowerCase().includes(q)
+    );
+  }, [subtenentesEfetivo, subtenSearch]);
+
+  const handleIncludeSubtenente = (m: EfetivoMilitar) => {
+    if (findSupervisorForSubten(m)) return;
+    const ativo = !['lts', 'férias', 'ferias', 'à disposição', 'a disposicao'].some((st) =>
+      (m.situacao || '').toLowerCase().includes(st)
+    );
+    onAddOficial({
+      matricula: m.matricula || `ST-${Math.floor(10000 + Math.random() * 90000)}`,
+      postoGraduacao: 'Subten',
+      nomeGuerra: m.nomeGuerra || m.nomeCompleto.split(' ')[0] || 'SUBTENENTE',
+      nomeCompleto: m.nomeCompleto || m.nomeGuerra || 'SUBTENENTE',
+      funcao: m.funcao || 'Supervisor de Policiamento',
+      contato: m.contato || '',
+      ativoNaEscala: ativo,
+    });
+  };
 
   const historyOficial = useMemo(
     () => supervisores.find((s) => s.id === historyOficialId) || null,
@@ -369,7 +428,7 @@ export const GestaoSupervisores: React.FC<GestaoSupervisoresProps> = ({
               Supervisores &amp; Controle de Operações
             </h2>
             <p className="text-xs text-slate-500 mt-0.5">
-              Oficiais da unidade concorrentes à escala de Supervisor (exceto Comandante e Subcomandante) · Controle de operações e dias sem escalação
+              Oficiais e Subtenentes incluídos concorrentes à escala de Supervisor (exceto Comandante e Subcomandante) · Controle de operações e dias sem escalação
             </p>
           </div>
         </div>
@@ -392,7 +451,25 @@ export const GestaoSupervisores: React.FC<GestaoSupervisoresProps> = ({
             className="px-4 py-2 rounded-xl bg-[#526782] hover:bg-[#43566E] text-white text-xs font-semibold flex items-center gap-1.5 shadow-xs transition-colors cursor-pointer whitespace-nowrap"
           >
             <UserPlus size={14} />
-            <span>Cadastrar Oficial</span>
+            <span>Cadastrar Supervisor</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setSubtenSearch('');
+              setIsSubtenModalOpen(true);
+            }}
+            title="Selecionar Subtenentes (ST) do efetivo do batalhão para concorrer à escala de Supervisor"
+            className="px-3.5 py-2 rounded-xl bg-amber-50 border border-amber-200 hover:bg-amber-100 text-amber-900 text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+          >
+            <UserPlus size={13} />
+            <span>
+              Incluir Subtenentes (ST)
+              {subtenentesEfetivo.length > 0
+                ? ` (${subtenIncludedCount}/${subtenentesEfetivo.length})`
+                : ''}
+            </span>
           </button>
 
           <button
@@ -428,7 +505,7 @@ export const GestaoSupervisores: React.FC<GestaoSupervisoresProps> = ({
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
         <div className="bg-white rounded-2xl border border-slate-200/80 shadow-xs p-4">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-medium text-slate-600">Oficiais Concorrentes</span>
+            <span className="text-xs font-medium text-slate-600">Supervisores Concorrentes</span>
             <Shield size={15} className="text-slate-400" />
           </div>
           <div className="mt-2 flex items-baseline gap-2">
@@ -619,7 +696,13 @@ export const GestaoSupervisores: React.FC<GestaoSupervisoresProps> = ({
                         </td>
                         <td className="py-3.5 px-4">
                           <div className="flex items-center gap-2.5">
-                            <span className="px-2 py-1 rounded-lg bg-slate-100 text-[#0F2447] font-mono font-bold text-[11px] shrink-0">
+                            <span
+                              className={`px-2 py-1 rounded-lg font-mono font-bold text-[11px] shrink-0 ${
+                                oficial.postoGraduacao === 'Subten'
+                                  ? 'bg-amber-50 text-amber-900 border border-amber-200'
+                                  : 'bg-slate-100 text-[#0F2447]'
+                              }`}
+                            >
                               {oficial.postoGraduacao}
                             </span>
                             <div>
@@ -981,7 +1064,7 @@ export const GestaoSupervisores: React.FC<GestaoSupervisoresProps> = ({
           <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-2xl border border-slate-200 space-y-4 my-8">
             <div className="flex items-center justify-between border-b border-slate-100 pb-3">
               <h3 className="text-base font-bold text-slate-900">
-                {editingOficial ? 'Editar Oficial Supervisor' : 'Cadastrar Oficial Supervisor'}
+                {editingOficial ? 'Editar Supervisor' : 'Cadastrar Supervisor'}
               </h3>
               <button
                 type="button"
@@ -1002,13 +1085,13 @@ export const GestaoSupervisores: React.FC<GestaoSupervisoresProps> = ({
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="font-bold text-slate-700 block mb-1">Posto</label>
+                  <label className="font-bold text-slate-700 block mb-1">Posto / Graduação</label>
                   <select
                     value={formPosto}
                     onChange={(e) => setFormPosto(e.target.value as PostoGraduacao)}
                     className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl"
                   >
-                    {POSTOS_OFICIAIS.map((p) => (
+                    {POSTOS_SUPERVISORES.map((p) => (
                       <option key={p} value={p}>
                         {p}
                       </option>
@@ -1106,7 +1189,7 @@ export const GestaoSupervisores: React.FC<GestaoSupervisoresProps> = ({
                   className="w-4 h-4 rounded text-[#0F2447]"
                 />
                 <span className="font-semibold text-slate-700">
-                  Oficial ativo e concorrendo à escala de Supervisor
+                  Militar ativo e concorrendo à escala de Supervisor
                 </span>
               </label>
 
@@ -1122,10 +1205,135 @@ export const GestaoSupervisores: React.FC<GestaoSupervisoresProps> = ({
                   type="submit"
                   className="px-5 py-2 rounded-xl bg-[#0F2447] hover:bg-[#173363] text-white font-semibold cursor-pointer"
                 >
-                  {editingOficial ? 'Salvar Alterações' : 'Cadastrar Oficial'}
+                  {editingOficial ? 'Salvar Alterações' : 'Cadastrar Supervisor'}
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* Modal: Incluir Subtenentes (ST) do Efetivo */}
+      {isSubtenModalOpen && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto">
+          <div className="bg-white rounded-2xl max-w-2xl w-full p-6 shadow-2xl border border-slate-200 space-y-4 my-8">
+            <div className="flex items-start justify-between gap-3 border-b border-slate-100 pb-3">
+              <div>
+                <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
+                  <span>Incluir Subtenentes (ST) como Supervisores</span>
+                  <span className="px-2 py-0.5 rounded-md bg-amber-50 border border-amber-200 text-amber-900 text-[11px] font-mono font-bold">
+                    {subtenIncludedCount} / {subtenentesEfetivo.length} incluídos
+                  </span>
+                </h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Escolha manualmente quais Subtenentes do efetivo do 4º BPM devem concorrer à escala de Supervisor.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsSubtenModalOpen(false)}
+                className="p-1 text-slate-400 hover:text-slate-700 rounded-lg cursor-pointer"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <div className="relative">
+              <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+              <input
+                type="text"
+                value={subtenSearch}
+                onChange={(e) => setSubtenSearch(e.target.value)}
+                placeholder="Buscar Subtenente por nome, matrícula ou função..."
+                className="w-full pl-9 pr-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-900 placeholder:text-slate-400 focus:outline-hidden focus:ring-2 focus:ring-[#0F2447]/20"
+              />
+            </div>
+
+            {subtenentesEfetivo.length === 0 ? (
+              <div className="p-8 text-center rounded-xl bg-slate-50 border border-slate-200 space-y-2">
+                <p className="text-xs font-semibold text-slate-700">
+                  Nenhum Subtenente (Subten) localizado no efetivo cadastrado.
+                </p>
+                <p className="text-[11px] text-slate-500">
+                  Importe ou cadastre Subtenentes na aba Efetivo ou utilize o botão &quot;Cadastrar Supervisor&quot; selecionando a graduação Subten.
+                </p>
+              </div>
+            ) : filteredSubtenentes.length === 0 ? (
+              <div className="p-6 text-center text-xs text-slate-500">
+                Nenhum Subtenente encontrado para &quot;{subtenSearch}&quot;.
+              </div>
+            ) : (
+              <div className="divide-y divide-slate-100 max-h-80 overflow-y-auto border border-slate-200 rounded-xl">
+                {filteredSubtenentes.map((m) => {
+                  const existingSup = findSupervisorForSubten(m);
+                  const isIncluded = Boolean(existingSup);
+
+                  return (
+                    <div
+                      key={m.id}
+                      className={`p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs ${
+                        isIncluded ? 'bg-emerald-50/40' : 'hover:bg-slate-50'
+                      }`}
+                    >
+                      <div className="flex items-start gap-2.5 min-w-0">
+                        <span className="px-2 py-0.5 rounded-md bg-amber-50 border border-amber-200 text-amber-900 font-mono font-bold text-[11px] shrink-0">
+                          Subten
+                        </span>
+                        <div className="min-w-0">
+                          <div className="font-bold text-slate-900 uppercase truncate">
+                            {m.nomeGuerra || m.nomeCompleto}
+                          </div>
+                          <div className="text-[11px] text-slate-500 truncate">
+                            {m.nomeCompleto} · Mat. {m.matricula}
+                            {m.funcao ? ` · ${m.funcao}` : ''}
+                          </div>
+                          <div className="text-[10px] text-slate-400 mt-0.5">
+                            Situação no Efetivo: {m.situacao || 'Pronto'}
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-2 shrink-0 self-end sm:self-center">
+                        {isIncluded && existingSup ? (
+                          <>
+                            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-100 text-emerald-900 font-semibold text-[11px]">
+                              <Check size={12} />
+                              Incluído
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => onDeleteOficial(existingSup.id)}
+                              className="px-2.5 py-1.5 rounded-lg border border-red-200 bg-red-50 hover:bg-red-100 text-red-700 font-semibold text-[11px] cursor-pointer transition-colors"
+                            >
+                              Remover
+                            </button>
+                          </>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => handleIncludeSubtenente(m)}
+                            className="px-3 py-1.5 rounded-lg bg-[#0F2447] hover:bg-[#173363] text-white font-semibold text-[11px] flex items-center gap-1.5 cursor-pointer transition-colors"
+                          >
+                            <Plus size={12} />
+                            <span>Incluir como Supervisor</span>
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+
+            <div className="flex items-center justify-end pt-2 border-t border-slate-100">
+              <button
+                type="button"
+                onClick={() => setIsSubtenModalOpen(false)}
+                className="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-semibold cursor-pointer"
+              >
+                Concluir
+              </button>
+            </div>
           </div>
         </div>
       )}

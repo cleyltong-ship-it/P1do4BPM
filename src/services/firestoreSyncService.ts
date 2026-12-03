@@ -53,6 +53,11 @@ const VALID_OFICIAL_POSTOS: PostoGraduacao[] = [
   '2º Ten',
 ];
 
+const VALID_SUPERVISOR_POSTOS: PostoGraduacao[] = [
+  ...VALID_OFICIAL_POSTOS,
+  'Subten',
+];
+
 const VALID_ESCALA_TIPOS: EscalaTipo[] = ['SOLO', 'FT', '24H', 'ADMIN', 'EXPEDIENTE'];
 
 export const VALID_CLASSIFICACOES: ClassificacaoKey[] = [
@@ -169,8 +174,8 @@ function normalizePosto(val: string | undefined): PostoGraduacao {
   return 'Sd';
 }
 
-function normalizeOficialPosto(val: string | undefined): PostoGraduacao {
-  if (val && VALID_OFICIAL_POSTOS.includes(val as PostoGraduacao)) {
+function normalizeSupervisorPosto(val: string | undefined): PostoGraduacao {
+  if (val && VALID_SUPERVISOR_POSTOS.includes(val as PostoGraduacao)) {
     return val as PostoGraduacao;
   }
   return '1º Ten';
@@ -337,6 +342,7 @@ function buildDispensaPayload(
     dataInicio: clampStr(d.dataInicio, 20, new Date().toISOString().split('T')[0]),
     dataFimPrevista: clampStr(d.dataFimPrevista, 20, new Date().toISOString().split('T')[0]),
     situacao: validSituacoes.includes(d.situacao) ? d.situacao : 'Em Andamento',
+    homologada: Boolean(d.homologada),
     updatedAt: serverTimestamp(),
   };
 
@@ -364,7 +370,7 @@ function buildSupervisorPayload(
 ): Record<string, unknown> {
   const payload: Record<string, unknown> = {
     matricula: clampStr(s.matricula, 32, 'S/N'),
-    postoGraduacao: normalizeOficialPosto(s.postoGraduacao),
+    postoGraduacao: normalizeSupervisorPosto(s.postoGraduacao),
     nomeGuerra: clampStr(s.nomeGuerra, 80, 'OFICIAL').toUpperCase(),
     nomeCompleto: clampStr(s.nomeCompleto || s.nomeGuerra, 160, 'OFICIAL').toUpperCase(),
     funcao: clampStr(s.funcao, 120, 'Oficial Supervisor'),
@@ -497,6 +503,7 @@ export function subscribeDispensas(
           medicoOuJunta: raw.medicoOuJunta,
           situacao: raw.situacao || 'Em Andamento',
           observacoes: raw.observacoes,
+          homologada: Boolean(raw.homologada),
           documentoOrigem: raw.documentoOrigem,
           documentoUrl: raw.documentoUrl,
           storagePath: raw.storagePath,
@@ -531,7 +538,7 @@ export function subscribeSupervisoresEOperacoes(
         return {
           id: d.id,
           matricula: raw.matricula || '',
-          postoGraduacao: normalizeOficialPosto(raw.postoGraduacao),
+          postoGraduacao: normalizeSupervisorPosto(raw.postoGraduacao),
           nomeGuerra: raw.nomeGuerra || '',
           nomeCompleto: raw.nomeCompleto || '',
           funcao: raw.funcao || '',
@@ -951,6 +958,7 @@ export async function fsUpdateDispensa(
       payload.medicoOuJunta = updates.medicoOuJunta.trim() ? clampStr(updates.medicoOuJunta, 150) : deleteField();
     }
     if (updates.situacao !== undefined) payload.situacao = updates.situacao;
+    if (updates.homologada !== undefined) payload.homologada = Boolean(updates.homologada);
     if (updates.observacoes !== undefined) {
       payload.observacoes = updates.observacoes.trim() ? clampStr(updates.observacoes, 500) : deleteField();
     }
@@ -1033,7 +1041,7 @@ export async function fsUpdateSupervisor(
   try {
     const payload: Record<string, unknown> = { updatedAt: serverTimestamp() };
     if (updates.matricula !== undefined) payload.matricula = clampStr(updates.matricula, 32, 'S/N');
-    if (updates.postoGraduacao !== undefined) payload.postoGraduacao = normalizeOficialPosto(updates.postoGraduacao);
+    if (updates.postoGraduacao !== undefined) payload.postoGraduacao = normalizeSupervisorPosto(updates.postoGraduacao);
     if (updates.nomeGuerra !== undefined) payload.nomeGuerra = clampStr(updates.nomeGuerra, 80, 'OFICIAL').toUpperCase();
     if (updates.nomeCompleto !== undefined) payload.nomeCompleto = clampStr(updates.nomeCompleto, 160, 'OFICIAL').toUpperCase();
     if (updates.funcao !== undefined) payload.funcao = clampStr(updates.funcao, 120, 'Supervisor');
@@ -1277,16 +1285,70 @@ export async function fsSyncExtrasRegistros(
       query(collection(db, 'extras_registros'), where('ownerId', '==', ownerId))
     );
     const existingIds = new Set(existingSnap.docs.map((d) => d.id));
+    const seenIds = new Set<string>();
+    const ops: ((batch: ReturnType<typeof writeBatch>) => void)[] = [];
 
-    const ops: ((batch: ReturnType<typeof writeBatch>) => void)[] = soldiers.map((s) => {
+    soldiers.forEach((s) => {
       const docId = sanitizeDocId(`${ownerId.slice(0, 12)}-${s.name}`, 'EXT');
+      if (seenIds.has(docId)) return;
+      seenIds.add(docId);
+
       if (existingIds.has(docId)) {
-        return (b) => b.update(doc(db, 'extras_registros', docId), serializeSoldierService(ownerId, s, false));
+        const updatePayload = serializeSoldierService(ownerId, s, false);
+        if (!('lastServiceIso' in updatePayload)) {
+          updatePayload.lastServiceIso = deleteField();
+        }
+        ops.push((b) => b.update(doc(db, 'extras_registros', docId), updatePayload));
+      } else {
+        ops.push((b) => b.set(doc(db, 'extras_registros', docId), serializeSoldierService(ownerId, s, true)));
       }
-      return (b) => b.set(doc(db, 'extras_registros', docId), serializeSoldierService(ownerId, s, true));
     });
 
-    await commitInChunks(ops);
+    if (ops.length > 0) {
+      await commitInChunks(ops);
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, 'extras_registros');
+  }
+}
+
+export async function fsReplaceExtrasRegistros(
+  ownerId: string,
+  soldiers: SoldierService[]
+): Promise<void> {
+  try {
+    const existingSnap = await getDocs(
+      query(collection(db, 'extras_registros'), where('ownerId', '==', ownerId))
+    );
+    const existingIds = new Set(existingSnap.docs.map((d) => d.id));
+    const newIdSet = new Set<string>();
+    const ops: ((batch: ReturnType<typeof writeBatch>) => void)[] = [];
+
+    soldiers.forEach((s) => {
+      const docId = sanitizeDocId(`${ownerId.slice(0, 12)}-${s.name}`, 'EXT');
+      if (newIdSet.has(docId)) return;
+      newIdSet.add(docId);
+
+      if (existingIds.has(docId)) {
+        const updatePayload = serializeSoldierService(ownerId, s, false);
+        if (!('lastServiceIso' in updatePayload)) {
+          updatePayload.lastServiceIso = deleteField();
+        }
+        ops.push((b) => b.update(doc(db, 'extras_registros', docId), updatePayload));
+      } else {
+        ops.push((b) => b.set(doc(db, 'extras_registros', docId), serializeSoldierService(ownerId, s, true)));
+      }
+    });
+
+    existingIds.forEach((oldId) => {
+      if (!newIdSet.has(oldId)) {
+        ops.push((b) => b.delete(doc(db, 'extras_registros', oldId)));
+      }
+    });
+
+    if (ops.length > 0) {
+      await commitInChunks(ops);
+    }
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, 'extras_registros');
   }
