@@ -564,7 +564,7 @@ export async function generateRelatorioResumidoPdf(params: RelatorioGeralParams)
   // Cálculos consolidados
   const topics = buildClassificacoesTopics(efetivo, quadroVagas);
   const activeTopics = topics.filter((t) => t.previstas > 0 || t.militares.length > 0);
-  const oficiaisTopics = activeTopics.filter((t) => t.categoria === 'Oficiais');
+  const oficiaisTopics = activeTopics.filter((t) => t.categoria.startsWith('Oficiais'));
   const pracasTopics = activeTopics.filter((t) => t.categoria === 'Praças');
   const ofPrev = oficiaisTopics.reduce((s, t) => s + t.previstas, 0);
   const ofPreen = oficiaisTopics.reduce((s, t) => s + t.preenchidas, 0);
@@ -842,7 +842,7 @@ export async function generateRelatorioResumidoPdf(params: RelatorioGeralParams)
         ? [217, 119, 6]
         : t.restantes === 0 && t.previstas > 0
         ? [5, 150, 105]
-        : t.categoria === 'Oficiais'
+        : t.categoria.startsWith('Oficiais')
         ? [37, 99, 235]
         : [30, 58, 138];
 

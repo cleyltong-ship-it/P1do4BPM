@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { 
   Users, 
   Search, 
@@ -27,6 +27,7 @@ import {
   normalizeClassificacaoKey,
 } from '../services/firestoreSyncService';
 import { generateRelatorioEfetivoPdf } from '../services/pdfReportService';
+import { calculateDashboardMetrics } from '../services/efetivoDatabase';
 
 interface GestaoEfetivoProps {
   efetivo: EfetivoMilitar[];
@@ -120,6 +121,90 @@ export const GestaoEfetivo: React.FC<GestaoEfetivoProps> = ({
   };
   const isEmEscala = (s: string) => !isAfastado(s) && !isADisposicao(s);
 
+  const [hoveredSlice, setHoveredSlice] = useState<string | null>(null);
+
+  const distributionData = useMemo(() => {
+    const metrics = calculateDashboardMetrics(efetivo);
+    const ltsDispensas = Math.max(
+      0,
+      efetivo.length -
+        metrics.atividadeFimGeral -
+        metrics.atividadeMeio -
+        metrics.aDisposicaoCount -
+        metrics.feriasCount
+    );
+
+    return [
+      {
+        key: 'fim',
+        label: 'Atividade Fim',
+        value: metrics.atividadeFimGeral,
+        color: '#2563EB',
+        filterValue: 'ESCALADOS',
+      },
+      {
+        key: 'meio',
+        label: 'Atividade Meio',
+        value: metrics.atividadeMeio,
+        color: '#0F2447',
+        filterValue: 'Administrativo',
+      },
+      {
+        key: 'disposicao',
+        label: 'À Disposição',
+        value: metrics.aDisposicaoCount,
+        color: '#64748B',
+        filterValue: 'À Disposição',
+      },
+      {
+        key: 'ferias',
+        label: 'Férias',
+        value: metrics.feriasCount,
+        color: '#F59E0B',
+        filterValue: 'Férias',
+      },
+      {
+        key: 'lts',
+        label: 'LTS / Dispensas',
+        value: ltsDispensas,
+        color: '#DC2626',
+        filterValue: 'LTS',
+      },
+    ];
+  }, [efetivo]);
+
+  const totalDonut = distributionData.reduce((acc, item) => acc + item.value, 0);
+
+  const donutSegments = useMemo(() => {
+    const radius = 52;
+    const circumference = 2 * Math.PI * radius;
+    const activeItems = distributionData.filter((d) => d.value > 0);
+
+    if (totalDonut === 0 || activeItems.length === 0) {
+      return [];
+    }
+
+    const gapLength = activeItems.length > 1 ? 3 : 0;
+    let cumulativeOffset = 0;
+
+    return activeItems.map((item) => {
+      const rawLength = (item.value / totalDonut) * circumference;
+      const strokeLength = Math.max(0, rawLength - gapLength);
+      const segment = {
+        ...item,
+        radius,
+        circumference,
+        strokeDasharray: `${strokeLength} ${circumference - strokeLength}`,
+        strokeDashoffset: -cumulativeOffset,
+        percent: Math.round((item.value / totalDonut) * 100),
+      };
+      cumulativeOffset += rawLength;
+      return segment;
+    });
+  }, [distributionData, totalDonut]);
+
+  const hoveredItem = distributionData.find((d) => d.key === hoveredSlice);
+
   // Filtered List
   const filteredEfetivo = efetivo.filter(m => {
     const matchesSearch = 
@@ -134,8 +219,9 @@ export const GestaoEfetivo: React.FC<GestaoEfetivoProps> = ({
       filterSituacao === 'TODAS' ? true :
       filterSituacao === 'ESCALADOS' ? isEmEscala(m.situacao) :
       filterSituacao === 'NAO_ESCALADOS' ? !isEmEscala(m.situacao) :
+      filterSituacao === 'AFASTADOS' ? isAfastado(m.situacao) :
       filterSituacao === 'À Disposição' ? isADisposicao(m.situacao) :
-      filterSituacao === 'LTS' ? m.situacao.toLowerCase().includes('lts') :
+      filterSituacao === 'LTS' ? (isAfastado(m.situacao) && !m.situacao.toLowerCase().includes('férias') && !m.situacao.toLowerCase().includes('ferias')) :
       filterSituacao === 'Férias' ? (m.situacao.toLowerCase().includes('férias') || m.situacao.toLowerCase().includes('ferias')) :
       m.situacao === filterSituacao;
 
@@ -319,29 +405,177 @@ export const GestaoEfetivo: React.FC<GestaoEfetivoProps> = ({
         </div>
       </div>
 
-      {/* Quick Battalion Readiness & Scale Summary */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
-        <div className="bg-white p-3.5 rounded-2xl border border-slate-200/80 shadow-xs flex items-center justify-between">
-          <span className="text-slate-500 font-medium">Efetivo Total</span>
-          <span className="font-extrabold font-mono text-slate-900 text-base tabular-nums">{efetivo.length}</span>
+      {/* Quick Battalion Readiness & Circular Distribution Chart */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
+        <div className="lg:col-span-6 grid grid-cols-2 gap-3 text-xs">
+          <button
+            type="button"
+            onClick={() => setFilterSituacao('TODAS')}
+            className={`bg-white p-4 rounded-2xl border shadow-xs flex flex-col justify-between text-left transition-colors cursor-pointer ${
+              filterSituacao === 'TODAS'
+                ? 'border-[#0F2447]/40 ring-1 ring-[#0F2447]/15'
+                : 'border-slate-200/80 hover:border-slate-300'
+            }`}
+          >
+            <span className="text-slate-500 font-medium">Efetivo Total</span>
+            <span className="font-extrabold font-mono text-slate-900 text-2xl tabular-nums mt-2">
+              {efetivo.length}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() =>
+              setFilterSituacao((prev) => (prev === 'ESCALADOS' ? 'TODAS' : 'ESCALADOS'))
+            }
+            className={`bg-white p-4 rounded-2xl border shadow-xs flex flex-col justify-between text-left transition-colors cursor-pointer ${
+              filterSituacao === 'ESCALADOS'
+                ? 'border-blue-400 ring-1 ring-blue-400/25'
+                : 'border-slate-200/80 hover:border-slate-300'
+            }`}
+          >
+            <span className="text-slate-600 font-medium">Em Escala (Postos)</span>
+            <span className="font-extrabold font-mono text-[#0F2447] text-2xl tabular-nums mt-2">
+              {efetivo.filter((m) => isEmEscala(m.situacao)).length}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() =>
+              setFilterSituacao((prev) => (prev === 'À Disposição' ? 'TODAS' : 'À Disposição'))
+            }
+            className={`bg-white p-4 rounded-2xl border shadow-xs flex flex-col justify-between text-left transition-colors cursor-pointer ${
+              filterSituacao === 'À Disposição'
+                ? 'border-slate-400 ring-1 ring-slate-400/25'
+                : 'border-slate-200/80 hover:border-slate-300'
+            }`}
+          >
+            <span className="text-slate-600 font-medium">À Disposição</span>
+            <span className="font-extrabold font-mono text-slate-800 text-2xl tabular-nums mt-2">
+              {efetivo.filter((m) => isADisposicao(m.situacao)).length}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() =>
+              setFilterSituacao((prev) => (prev === 'AFASTADOS' ? 'TODAS' : 'AFASTADOS'))
+            }
+            className={`bg-white p-4 rounded-2xl border shadow-xs flex flex-col justify-between text-left transition-colors cursor-pointer ${
+              filterSituacao === 'AFASTADOS'
+                ? 'border-amber-400 ring-1 ring-amber-400/25'
+                : 'border-slate-200/80 hover:border-slate-300'
+            }`}
+          >
+            <span className="text-amber-700 font-medium">Afastados (LTS/Férias)</span>
+            <span className="font-extrabold font-mono text-amber-800 text-2xl tabular-nums mt-2">
+              {efetivo.filter((m) => isAfastado(m.situacao)).length}
+            </span>
+          </button>
         </div>
-        <div className="bg-white p-3.5 rounded-2xl border border-slate-200/80 shadow-xs flex items-center justify-between">
-          <span className="text-slate-600 font-medium">Em Escala (Postos)</span>
-          <span className="font-extrabold font-mono text-[#0F2447] text-base tabular-nums">
-            {efetivo.filter(m => isEmEscala(m.situacao)).length}
-          </span>
-        </div>
-        <div className="bg-white p-3.5 rounded-2xl border border-slate-200/80 shadow-xs flex items-center justify-between">
-          <span className="text-slate-600 font-medium">À Disposição</span>
-          <span className="font-extrabold font-mono text-slate-800 text-base tabular-nums">
-            {efetivo.filter(m => isADisposicao(m.situacao)).length}
-          </span>
-        </div>
-        <div className="bg-white p-3.5 rounded-2xl border border-slate-200/80 shadow-xs flex items-center justify-between">
-          <span className="text-amber-700 font-medium">Afastados (LTS/Férias)</span>
-          <span className="font-extrabold font-mono text-amber-800 text-base tabular-nums">
-            {efetivo.filter(m => isAfastado(m.situacao)).length}
-          </span>
+
+        {/* Gráfico Circular: Distribuição Geral do Efetivo */}
+        <div className="lg:col-span-6 bg-white p-5 rounded-2xl border border-slate-200/80 shadow-xs flex flex-col justify-between">
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="text-sm font-bold text-slate-900">
+              Distribuição Geral do Efetivo
+            </h3>
+            <span className="text-xs font-mono text-slate-500 tabular-nums">
+              {efetivo.length} militares
+            </span>
+          </div>
+
+          <div className="flex flex-col sm:flex-row items-center justify-around gap-5 pt-3">
+            <div className="relative w-36 h-36 shrink-0 flex items-center justify-center">
+              <svg viewBox="0 0 140 140" className="w-full h-full -rotate-90">
+                {totalDonut === 0 ? (
+                  <circle
+                    cx="70"
+                    cy="70"
+                    r="52"
+                    fill="none"
+                    stroke="#E2E8F0"
+                    strokeWidth="22"
+                  />
+                ) : (
+                  donutSegments.map((seg) => (
+                    <circle
+                      key={seg.key}
+                      cx="70"
+                      cy="70"
+                      r={seg.radius}
+                      fill="none"
+                      stroke={seg.color}
+                      strokeWidth={hoveredSlice === seg.key ? 25 : 22}
+                      strokeDasharray={seg.strokeDasharray}
+                      strokeDashoffset={seg.strokeDashoffset}
+                      strokeLinecap="butt"
+                      className="transition-all duration-150 cursor-pointer"
+                      onMouseEnter={() => setHoveredSlice(seg.key)}
+                      onMouseLeave={() => setHoveredSlice(null)}
+                      onClick={() =>
+                        setFilterSituacao((prev) =>
+                          prev === seg.filterValue ? 'TODAS' : seg.filterValue
+                        )
+                      }
+                    />
+                  ))
+                )}
+              </svg>
+              <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none text-center px-2">
+                <span className="text-xl font-extrabold text-slate-900 tabular-nums leading-none">
+                  {hoveredItem ? hoveredItem.value : efetivo.length}
+                </span>
+                <span className="text-[10px] font-medium text-slate-500 mt-0.5 truncate max-w-[78px]">
+                  {hoveredItem ? hoveredItem.label : 'Efetivo'}
+                </span>
+                {hoveredItem && totalDonut > 0 && (
+                  <span className="text-[10px] font-mono font-semibold text-slate-400 tabular-nums">
+                    {Math.round((hoveredItem.value / totalDonut) * 100)}%
+                  </span>
+                )}
+              </div>
+            </div>
+
+            <div className="w-full sm:w-auto flex-1 max-w-[260px] space-y-1.5">
+              {distributionData.map((item) => {
+                const pct =
+                  totalDonut > 0 ? Math.round((item.value / totalDonut) * 100) : 0;
+                const isActiveFilter = filterSituacao === item.filterValue;
+                return (
+                  <button
+                    key={item.key}
+                    type="button"
+                    onMouseEnter={() => setHoveredSlice(item.key)}
+                    onMouseLeave={() => setHoveredSlice(null)}
+                    onClick={() =>
+                      setFilterSituacao((prev) =>
+                        prev === item.filterValue ? 'TODAS' : item.filterValue
+                      )
+                    }
+                    className={`w-full flex items-center justify-between gap-3 px-2.5 py-1 rounded-lg text-xs transition-colors cursor-pointer ${
+                      isActiveFilter
+                        ? 'bg-slate-100 text-slate-900 font-semibold'
+                        : 'hover:bg-slate-50 text-slate-700'
+                    }`}
+                  >
+                    <span className="flex items-center gap-2 min-w-0">
+                      <span
+                        className="w-2.5 h-2.5 rounded-full shrink-0"
+                        style={{ backgroundColor: item.color }}
+                      />
+                      <span className="truncate">{item.label}</span>
+                    </span>
+                    <span className="font-mono tabular-nums text-slate-900 font-semibold shrink-0">
+                      {item.value}{' '}
+                      <span className="text-slate-400 font-normal">({pct}%)</span>
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
         </div>
       </div>
 
@@ -366,9 +600,10 @@ export const GestaoEfetivo: React.FC<GestaoEfetivoProps> = ({
           >
             <option value="TODAS">Escala / Situação: Todas</option>
             <option value="ESCALADOS">★ Em Posto na Escala</option>
+            <option value="AFASTADOS">★ Afastados (LTS / Férias / Dispensas)</option>
             <optgroup label="Situação Fora da Escala">
               <option value="À Disposição">À Disposição (Disponíveis)</option>
-              <option value="LTS">LTS (Licença Médica)</option>
+              <option value="LTS">LTS / Dispensas Médicas</option>
               <option value="Férias">Férias</option>
             </optgroup>
             <optgroup label="Postos na escala do Batalhão">
