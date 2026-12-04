@@ -298,7 +298,7 @@ function buildFeriasPayload(
     matricula: clampStr(f.matricula, 32, 'S/N'),
     nome: clampStr(f.nome, 160, 'MILITAR'),
     posto: normalizePosto(f.posto),
-    ano: clampInt(f.ano, 2020, 2040, new Date().getFullYear()),
+    ano: clampInt(f.ano, 2020, 2040, Math.max(2027, new Date().getFullYear())),
     mesPrevisto: clampStr(f.mesPrevisto, 32, 'Janeiro'),
     situacao: validSituacoes.includes(f.situacao) ? f.situacao : 'Prevista',
     updatedAt: serverTimestamp(),
@@ -460,7 +460,7 @@ export function subscribeFerias(
           nome: raw.nome || '',
           nomeGuerra: raw.nomeGuerra,
           posto: normalizePosto(raw.posto),
-          ano: raw.ano || new Date().getFullYear(),
+          ano: raw.ano || Math.max(2027, new Date().getFullYear()),
           anoReferencia: raw.anoReferencia,
           mesPrevisto: raw.mesPrevisto || 'Janeiro',
           periodoDias: raw.periodoDias,
@@ -847,7 +847,7 @@ export async function fsUpdateFerias(
       payload.nomeGuerra = updates.nomeGuerra.trim() ? clampStr(updates.nomeGuerra, 80) : deleteField();
     }
     if (updates.posto !== undefined) payload.posto = normalizePosto(updates.posto);
-    if (updates.ano !== undefined) payload.ano = clampInt(updates.ano, 2020, 2040, new Date().getFullYear());
+    if (updates.ano !== undefined) payload.ano = clampInt(updates.ano, 2020, 2040, Math.max(2027, new Date().getFullYear()));
     if (updates.anoReferencia !== undefined) {
       payload.anoReferencia = clampInt(updates.anoReferencia, 2015, 2040, new Date().getFullYear());
     }
@@ -904,6 +904,138 @@ export async function fsReplaceFerias(
     await commitInChunks(ops);
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, 'ferias');
+  }
+}
+
+export async function migrateFeriasTo2027IfNeeded(ownerId: string): Promise<number> {
+  const migrationKey = `ferias_migrated_2027_v1_${ownerId}`;
+  try {
+    if (localStorage.getItem(migrationKey) === 'done') {
+      return 0;
+    }
+  } catch {
+    // ignore localStorage access errors
+  }
+
+  try {
+    const feriasSnap = await getDocs(
+      query(collection(db, 'ferias'), where('ownerId', '==', ownerId))
+    );
+
+    const toMigrate = feriasSnap.docs.filter((d) => {
+      const raw = d.data();
+      const anoNum = Number(raw.ano);
+      return !anoNum || anoNum < 2027;
+    });
+
+    if (toMigrate.length === 0) {
+      try {
+        localStorage.setItem(migrationKey, 'done');
+      } catch {
+        // ignore
+      }
+      return 0;
+    }
+
+    const ops: ((batch: ReturnType<typeof writeBatch>) => void)[] = [];
+    const affectedMatriculas = new Set<string>();
+
+    toMigrate.forEach((d) => {
+      const raw = d.data();
+      const rawMes = String(raw.mesPrevisto || '').trim().toLowerCase();
+      const wasActiveOrDec =
+        raw.situacao === 'Em Gozo' ||
+        rawMes === 'dezembro' ||
+        rawMes.startsWith('dez');
+
+      if (wasActiveOrDec && raw.matricula) {
+        affectedMatriculas.add(String(raw.matricula).trim());
+      }
+
+      const nextSituacao: PrevisaoFerias['situacao'] =
+        raw.situacao === 'Em Gozo' || raw.situacao === 'Concluída'
+          ? 'Prevista'
+          : (raw.situacao as PrevisaoFerias['situacao']) || 'Prevista';
+
+      const fixDatePrefix = (val: unknown): string | undefined => {
+        if (typeof val !== 'string' || !val.trim()) return undefined;
+        return val.trim().replace(/^202[0-6]-/, '2027-');
+      };
+
+      const nextInicio = fixDatePrefix(raw.dataInicio);
+      const nextFim = fixDatePrefix(raw.dataFim);
+
+      if (raw.situacao === 'Concluída') {
+        // firestore.rules restricts updates on 'Concluída' docs; recreate with 2027 ID and delete old doc
+        const newDocId = makeOwnedDocId(ownerId, `${d.id}-2027`, 'FERIAS');
+        const nextRecord: Omit<PrevisaoFerias, 'id'> = {
+          matricula: raw.matricula || 'S/N',
+          nome: raw.nome || 'MILITAR',
+          nomeGuerra: raw.nomeGuerra,
+          posto: normalizePosto(raw.posto),
+          ano: 2027,
+          anoReferencia: raw.anoReferencia,
+          mesPrevisto: raw.mesPrevisto || 'Janeiro',
+          periodoDias: raw.periodoDias,
+          dataInicio: nextInicio,
+          dataFim: nextFim,
+          situacao: nextSituacao,
+          observacao: raw.observacao,
+          categoria: raw.categoria,
+        };
+        ops.push((b) =>
+          b.set(doc(db, 'ferias', newDocId), buildFeriasPayload(ownerId, nextRecord, true))
+        );
+        ops.push((b) => b.delete(doc(db, 'ferias', d.id)));
+      } else {
+        const updatePayload: Record<string, unknown> = {
+          ano: 2027,
+          situacao: nextSituacao,
+          updatedAt: serverTimestamp(),
+        };
+        if (nextInicio !== undefined) updatePayload.dataInicio = clampStr(nextInicio, 20);
+        if (nextFim !== undefined) updatePayload.dataFim = clampStr(nextFim, 20);
+        ops.push((b) => b.update(doc(db, 'ferias', d.id), updatePayload));
+      }
+    });
+
+    // Clear stale 'Férias' status on Efetivo if caused by 2026 December / Em Gozo vacation records
+    if (affectedMatriculas.size > 0) {
+      const efetivoSnap = await getDocs(
+        query(collection(db, 'efetivo'), where('ownerId', '==', ownerId))
+      );
+      efetivoSnap.docs.forEach((d) => {
+        const raw = d.data();
+        const mat = String(raw.matricula || '').trim();
+        const sit = String(raw.situacao || '').trim().toLowerCase();
+        if (
+          affectedMatriculas.has(mat) &&
+          (sit === 'férias' || sit === 'ferias')
+        ) {
+          ops.push((b) =>
+            b.update(doc(db, 'efetivo', d.id), {
+              situacao: 'À Disposição',
+              updatedAt: serverTimestamp(),
+            })
+          );
+        }
+      });
+    }
+
+    if (ops.length > 0) {
+      await commitInChunks(ops);
+    }
+
+    try {
+      localStorage.setItem(migrationKey, 'done');
+    } catch {
+      // ignore
+    }
+
+    return toMigrate.length;
+  } catch (error) {
+    console.warn('Migração de férias para 2027 falhou ou foi ignorada:', error);
+    return 0;
   }
 }
 

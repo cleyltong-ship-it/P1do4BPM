@@ -42,7 +42,7 @@ import {
 } from 'recharts';
 import * as XLSX from 'xlsx';
 import { PrevisaoFerias, MesAno, EfetivoMilitar, PostoGraduacao, CategoriaEscalaFerias } from '../types';
-import { MESES_DO_ANO } from '../services/feriasFileParser';
+import { MESES_DO_ANO, DEFAULT_FERIAS_YEAR } from '../services/feriasFileParser';
 import { generateRelatorioFeriasPdf } from '../services/pdfReportService';
 import { ImportFeriasModal } from './ImportFeriasModal';
 
@@ -173,7 +173,7 @@ export const GestaoFerias: React.FC<GestaoFeriasProps> = ({
   onImportFerias
 }) => {
   const [selectedMonth, setSelectedMonth] = useState<string>('TODOS');
-  const [selectedYear, setSelectedYear] = useState<number>(new Date().getFullYear());
+  const [selectedYear, setSelectedYear] = useState<number>(DEFAULT_FERIAS_YEAR);
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedStatus, setSelectedStatus] = useState<string>('TODOS');
   const [selectedCategoriaFilter, setSelectedCategoriaFilter] = useState<string>('TODOS');
@@ -204,12 +204,14 @@ export const GestaoFerias: React.FC<GestaoFeriasProps> = ({
   // Quick stats
   const totalAno = ferias.filter(f => f.ano === selectedYear).length;
   
-  // Em Gozo Atualmente - Quantidade referente ao mês atual
+  // Em Gozo Atualmente - apenas quando o ano selecionado é o ano vigente ou explicitamente marcada como Em Gozo
   const emGozoCount = ferias.filter(f => {
     if (f.ano !== selectedYear) return false;
     const normMes = (f.mesPrevisto || '').toString().trim().toLowerCase();
-    const isCurrentMonth = normMes === currentMonthName.toLowerCase() ||
-                          normMes.startsWith(currentMonthName.slice(0, 3).toLowerCase());
+    const isCurrentMonth =
+      selectedYear === currentYear &&
+      (normMes === currentMonthName.toLowerCase() ||
+        normMes.startsWith(currentMonthName.slice(0, 3).toLowerCase()));
     return f.situacao === 'Em Gozo' || isCurrentMonth;
   }).length;
 
@@ -225,7 +227,7 @@ export const GestaoFerias: React.FC<GestaoFeriasProps> = ({
       if (selectedYear === currentYear) {
         return monthIdx > currentMonthIndex;
       } else if (selectedYear > currentYear) {
-        return true;
+        return f.situacao !== 'Concluída' && f.situacao !== 'Interrompida' && f.situacao !== 'Em Gozo';
       } else {
         return false;
       }
@@ -504,7 +506,7 @@ export const GestaoFerias: React.FC<GestaoFeriasProps> = ({
     setFormMatricula('');
     setFormNome('');
     setFormPosto('Sd');
-    setFormMes(currentMonthName as MesAno || 'Janeiro');
+    setFormMes(selectedYear > currentYear ? 'Janeiro' : (currentMonthName as MesAno || 'Janeiro'));
     setFormDias(30);
     setFormDataInicio('');
     setFormDataFim('');
@@ -721,7 +723,9 @@ export const GestaoFerias: React.FC<GestaoFeriasProps> = ({
           <span className="text-xs font-medium text-slate-500 block">Em Gozo Atualmente</span>
           <div className="mt-1 flex items-baseline gap-2">
             <span className="text-2xl font-extrabold text-emerald-700 tabular-nums">{emGozoCount}</span>
-            <span className="text-[11px] text-slate-400">{currentMonthName}</span>
+            <span className="text-[11px] text-slate-400">
+              {selectedYear === currentYear ? currentMonthName : `${currentMonthName}/${currentYear}`}
+            </span>
           </div>
         </div>
         <div className="bg-white rounded-2xl border border-slate-200/80 shadow-xs p-4">
@@ -911,6 +915,7 @@ export const GestaoFerias: React.FC<GestaoFeriasProps> = ({
               <option value={2025}>2025</option>
               <option value={2026}>2026</option>
               <option value={2027}>2027</option>
+              <option value={2028}>2028</option>
             </select>
           </div>
         </div>

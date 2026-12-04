@@ -73,6 +73,7 @@ import {
   subscribeQuadroVagas,
   fsSaveQuadroVagas,
   getClassificacaoAutomatica,
+  migrateFeriasTo2027IfNeeded,
 } from './services/firestoreSyncService';
 import {
   INITIAL_EFETIVO,
@@ -191,7 +192,7 @@ export default function App() {
 
   const feriasMesVigenteCount = useMemo(() => {
     const listCount = ferias.filter((f) => {
-      if (f.ano && f.ano !== currentYear) return false;
+      if (f.ano !== currentYear) return false;
       const normMes = (f.mesPrevisto || '').toString().trim().toLowerCase();
       const isCurrentMonth =
         normMes === currentMonthName.toLowerCase() ||
@@ -261,6 +262,8 @@ export default function App() {
             localSup
           );
         }
+
+        await migrateFeriasTo2027IfNeeded(user.uid);
 
         if (cancelled) return;
 
@@ -787,13 +790,13 @@ export default function App() {
     if (!user) return;
     try {
       await fsAddFerias(user.uid, record);
-      if (record.situacao === 'Em Gozo') {
+      if (record.situacao === 'Em Gozo' && record.ano === currentYear) {
         const match = efetivo.find((m) => m.matricula === record.matricula);
         if (match && match.situacao !== 'Férias') {
           await fsUpdateMilitar(match.id, { situacao: 'Férias' });
         }
       }
-      showToast(`Férias de ${record.nome} agendadas para ${record.mesPrevisto} no Firebase.`);
+      showToast(`Férias de ${record.nome} agendadas para ${record.mesPrevisto}/${record.ano} no Firebase.`);
     } catch (err) {
       reportMutationError(err, 'Erro ao salvar férias no Firebase.');
     }
@@ -805,9 +808,10 @@ export default function App() {
       await fsUpdateFerias(id, updates);
       const item = ferias.find((f) => f.id === id);
       if (item) {
+        const effectiveAno = updates.ano ?? item.ano;
         const match = efetivo.find((m) => m.matricula === item.matricula);
         if (match) {
-          if (updates.situacao === 'Em Gozo' && match.situacao !== 'Férias') {
+          if (updates.situacao === 'Em Gozo' && effectiveAno === currentYear && match.situacao !== 'Férias') {
             await fsUpdateMilitar(match.id, { situacao: 'Férias' });
           } else if (updates.situacao === 'Concluída' && match.situacao === 'Férias') {
             await fsUpdateMilitar(match.id, { situacao: 'À Disposição' });
@@ -850,7 +854,9 @@ export default function App() {
       );
 
       const inGozoMats = new Set(
-        nextList.filter((f) => f.situacao === 'Em Gozo').map((f) => f.matricula)
+        nextList
+          .filter((f) => f.situacao === 'Em Gozo' && f.ano === currentYear)
+          .map((f) => f.matricula)
       );
       const changedEfetivo = efetivo
         .filter((m) => inGozoMats.has(m.matricula) && m.situacao !== 'Férias')

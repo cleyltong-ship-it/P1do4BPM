@@ -1,5 +1,5 @@
 import { PrevisaoFerias, MesAno, EfetivoMilitar, PostoGraduacao } from '../types';
-import { MESES_DO_ANO } from './feriasFileParser';
+import { MESES_DO_ANO, DEFAULT_FERIAS_YEAR } from './feriasFileParser';
 
 const FERIAS_STORAGE_KEY = 'efetivo_previsao_ferias_v1';
 
@@ -7,7 +7,8 @@ const FERIAS_STORAGE_KEY = 'efetivo_previsao_ferias_v1';
  * Generate sensible default vacation distribution based on military personnel
  */
 export function generateDefaultFerias(efetivo: EfetivoMilitar[]): PrevisaoFerias[] {
-  const currentYear = new Date().getFullYear();
+  const nowYear = new Date().getFullYear();
+  const targetYear = DEFAULT_FERIAS_YEAR;
   const currentMonthIndex = new Date().getMonth(); // 0 to 11
   const result: PrevisaoFerias[] = [];
 
@@ -15,13 +16,15 @@ export function generateDefaultFerias(efetivo: EfetivoMilitar[]): PrevisaoFerias
 
   // Distribute soldiers across months proportionally
   efetivo.forEach((m, idx) => {
-    // Determine month based on index or existing status
     const monthIndex = idx % 12;
     const mes = MESES_DO_ANO[monthIndex];
 
-    const isCurrentlyInFerias = (m.situacao || '').toLowerCase().includes('férias') || (m.situacao || '').toLowerCase().includes('ferias');
-    const isPastMonth = monthIndex < currentMonthIndex;
-    const isCurrentMonth = monthIndex === currentMonthIndex;
+    const isCurrentlyInFerias =
+      targetYear === nowYear &&
+      ((m.situacao || '').toLowerCase().includes('férias') ||
+        (m.situacao || '').toLowerCase().includes('ferias'));
+    const isPastMonth = targetYear < nowYear || (targetYear === nowYear && monthIndex < currentMonthIndex);
+    const isCurrentMonth = targetYear === nowYear && monthIndex === currentMonthIndex;
 
     let situacao: PrevisaoFerias['situacao'] = 'Prevista';
     if (isCurrentlyInFerias || isCurrentMonth) {
@@ -48,16 +51,16 @@ export function generateDefaultFerias(efetivo: EfetivoMilitar[]): PrevisaoFerias
     }
 
     result.push({
-      id: `FERIAS-${m.matricula}-${currentYear}-${idx + 1}`,
+      id: `FERIAS-${m.matricula}-${targetYear}-${idx + 1}`,
       matricula: m.matricula,
       nome: m.nomeCompleto,
       nomeGuerra: m.nomeGuerra,
       posto: m.postoGraduacao,
-      ano: currentYear,
+      ano: targetYear,
       mesPrevisto: isCurrentlyInFerias ? MESES_DO_ANO[currentMonthIndex] : mes,
       periodoDias: 30,
-      dataInicio: `${currentYear}-${String(monthIndex + 1).padStart(2, '0')}-01`,
-      dataFim: `${currentYear}-${String(monthIndex + 1).padStart(2, '0')}-30`,
+      dataInicio: `${targetYear}-${String(monthIndex + 1).padStart(2, '0')}-01`,
+      dataFim: `${targetYear}-${String(monthIndex + 1).padStart(2, '0')}-30`,
       situacao,
       categoria: initialCat,
       observacao: idx % 4 === 0 ? 'Período regular regulamentar' : undefined

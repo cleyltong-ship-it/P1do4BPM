@@ -35,6 +35,8 @@ export function detectInitialCategoria(posto: string, obs?: string, nome?: strin
   return 'Operacional';
 }
 
+export const DEFAULT_FERIAS_YEAR = Math.max(2027, new Date().getFullYear());
+
 export const MESES_DO_ANO: MesAno[] = [
   'Janeiro',
   'Fevereiro',
@@ -273,7 +275,7 @@ export interface ParseFeriasResult {
  */
 export async function parseExcelFerias(
   file: File,
-  currentYear: number = new Date().getFullYear(),
+  currentYear: number = DEFAULT_FERIAS_YEAR,
   efetivoList: EfetivoMilitar[] = []
 ): Promise<ParseFeriasResult> {
   const buffer = await file.arrayBuffer();
@@ -1003,7 +1005,7 @@ export async function parseExcelFerias(
  */
 export async function parsePdfFerias(
   file: File,
-  currentYear: number = new Date().getFullYear(),
+  currentYear: number = DEFAULT_FERIAS_YEAR,
   efetivoList: EfetivoMilitar[] = []
 ): Promise<ParseFeriasResult> {
   const buffer = await file.arrayBuffer();

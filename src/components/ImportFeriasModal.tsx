@@ -14,7 +14,7 @@ import {
   Cloud
 } from 'lucide-react';
 import { PrevisaoFerias, EfetivoMilitar } from '../types';
-import { parseExcelFerias, parsePdfFerias, ParseFeriasResult } from '../services/feriasFileParser';
+import { parseExcelFerias, parsePdfFerias, ParseFeriasResult, DEFAULT_FERIAS_YEAR } from '../services/feriasFileParser';
 import { uploadFileToFirebaseStorage } from '../services/firebaseStorageService';
 
 interface ImportFeriasModalProps {
@@ -36,7 +36,7 @@ export const ImportFeriasModal: React.FC<ImportFeriasModalProps> = ({
   const [parseResult, setParseResult] = useState<ParseFeriasResult | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [importMode, setImportMode] = useState<'replace' | 'merge'>('replace');
-  const [targetYear, setTargetYear] = useState<number>(new Date().getFullYear());
+  const [targetYear, setTargetYear] = useState<number>(DEFAULT_FERIAS_YEAR);
   const [storageFeedback, setStorageFeedback] = useState<{ status: 'idle' | 'uploading' | 'done' | 'error'; message?: string }>({ status: 'idle' });
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -173,6 +173,7 @@ export const ImportFeriasModal: React.FC<ImportFeriasModalProps> = ({
                 <option value={2025}>2025</option>
                 <option value={2026}>2026</option>
                 <option value={2027}>2027</option>
+                <option value={2028}>2028</option>
               </select>
             </div>
             <div className="text-[11px] text-emerald-900 flex items-center gap-1.5">
