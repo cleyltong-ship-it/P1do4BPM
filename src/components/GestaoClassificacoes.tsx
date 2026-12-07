@@ -17,6 +17,10 @@ import {
   AlertTriangle,
   Briefcase,
   FileDown,
+  ChevronRight,
+  User,
+  Phone,
+  Clock,
 } from 'lucide-react';
 import {
   ClassificacaoKey,
@@ -279,6 +283,23 @@ function normalizeText(s: string): string {
     .trim();
 }
 
+const OfficerCapIcon: React.FC<{ className?: string }> = ({ className = 'w-4 h-4' }) => (
+  <svg
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth={1.85}
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    className={className}
+    aria-hidden="true"
+  >
+    <path d="M3 10.5L12 6l9 4.5-2.2 4.2a2 2 0 0 1-1.78 1.1H6.98a2 2 0 0 1-1.78-1.1L3 10.5Z" />
+    <path d="M6.2 15.8v1.4c0 .8 2.6 1.8 5.8 1.8s5.8-1 5.8-1.8v-1.4" />
+    <circle cx="12" cy="11.2" r="1.1" fill="currentColor" stroke="none" />
+  </svg>
+);
+
 function matchesFuncaoHint(militar: EfetivoMilitar, funcaoSlot: string): boolean {
   const texto = normalizeText(`${militar.funcao || ''} ${militar.situacao || ''}`);
   const alvo = normalizeText(funcaoSlot);
@@ -397,8 +418,17 @@ export const GestaoClassificacoes: React.FC<GestaoClassificacoesProps> = ({
   const touchOriginRef = useRef<{ x: number; y: number } | null>(null);
   const touchDragIdRef = useRef<string | null>(null);
   const dragOverTargetRef = useRef<DropTarget | null>(null);
+  const didTouchDragRef = useRef(false);
 
-  // Modal de edição das vagas previstas do quadro
+  // Modais de detalhes da classificação / preenchimento de vaga / edição de quadro
+  const [selectedMilitarId, setSelectedMilitarId] = useState<string | null>(null);
+  const [openSlotTarget, setOpenSlotTarget] = useState<{
+    topicKey: ClassificacaoKey;
+    displayTag: string;
+    funcaoNome: string;
+    vagaLabel: string;
+  } | null>(null);
+  const [openSlotSearch, setOpenSlotSearch] = useState('');
   const [isQuadroModalOpen, setIsQuadroModalOpen] = useState(false);
   const [draftQuadro, setDraftQuadro] = useState<QuadroVagasClassificacao>(quadroVagas);
   const [savingQuadro, setSavingQuadro] = useState(false);
@@ -636,6 +666,7 @@ export const GestaoClassificacoes: React.FC<GestaoClassificacoesProps> = ({
 
   const startTouchLongPress = (e: React.TouchEvent, militar: EfetivoMilitar) => {
     if (e.touches.length !== 1) return;
+    didTouchDragRef.current = false;
     const touch = e.touches[0];
     const startX = touch.clientX;
     const startY = touch.clientY;
@@ -644,11 +675,79 @@ export const GestaoClassificacoes: React.FC<GestaoClassificacoesProps> = ({
     if (touchTimerRef.current) window.clearTimeout(touchTimerRef.current);
     touchTimerRef.current = window.setTimeout(() => {
       touchTimerRef.current = null;
+      didTouchDragRef.current = true;
       touchDragIdRef.current = militar.id;
       setDraggingMilitarId(militar.id);
       setTouchPos({ x: startX, y: startY });
     }, 220);
   };
+
+  const liveMilitarDetailMap = useMemo(() => {
+    const map = new Map<
+      string,
+      {
+        militar: EfetivoMilitar;
+        topic: (typeof classificacoes)[number];
+        vagaLabel: string;
+        slotFuncao?: string;
+      }
+    >();
+
+    classificacoes.forEach((topic) => {
+      const hasNamedSlots = topic.namedSlots.length > 0;
+      topic.namedSlots.forEach((slot) => {
+        if (slot.militar) {
+          map.set(slot.militar.id, {
+            militar: slot.militar,
+            topic,
+            vagaLabel: `Vaga ${String(slot.index + 1).padStart(2, '0')}`,
+            slotFuncao: slot.funcaoNome,
+          });
+        }
+      });
+      topic.unslottedMilitares.forEach((m, idx) => {
+        map.set(m.id, {
+          militar: m,
+          topic,
+          vagaLabel: hasNamedSlots
+            ? `Exced. ${String(idx + 1).padStart(2, '0')}`
+            : `Vaga ${String(idx + 1).padStart(2, '0')}`,
+        });
+      });
+    });
+
+    return map;
+  }, [classificacoes]);
+
+  const selectedDetail = useMemo(
+    () => (selectedMilitarId ? liveMilitarDetailMap.get(selectedMilitarId) || null : null),
+    [selectedMilitarId, liveMilitarDetailMap]
+  );
+
+  const openSlotCandidates = useMemo(() => {
+    if (!openSlotTarget) return [];
+    const q = normalizeText(openSlotSearch);
+    return [...efetivo]
+      .filter((m) => {
+        if (!q) return true;
+        return (
+          normalizeText(m.nomeGuerra).includes(q) ||
+          normalizeText(m.nomeCompleto).includes(q) ||
+          normalizeText(m.matricula).includes(q) ||
+          normalizeText(m.postoGraduacao).includes(q) ||
+          normalizeText(m.funcao).includes(q)
+        );
+      })
+      .sort((a, b) => {
+        const aSameKey = getEffectiveKey(a) === openSlotTarget.topicKey ? 0 : 1;
+        const bSameKey = getEffectiveKey(b) === openSlotTarget.topicKey ? 0 : 1;
+        if (aSameKey !== bSameKey) return aSameKey - bSameKey;
+        return (a.nomeGuerra || a.nomeCompleto).localeCompare(
+          b.nomeGuerra || b.nomeCompleto,
+          'pt-BR'
+        );
+      });
+  }, [efetivo, openSlotTarget, openSlotSearch]);
 
   const metrics = useMemo(() => {
     const totalPrevistas = classificacoes.reduce((acc, c) => acc + c.previstas, 0);
@@ -870,7 +969,7 @@ export const GestaoClassificacoes: React.FC<GestaoClassificacoesProps> = ({
     },
   ];
 
-  const renderMilitarRow = (
+  const renderCompactRow = (
     militar: EfetivoMilitar,
     topic: (typeof classificacoes)[number],
     vagaLabel: string,
@@ -879,219 +978,135 @@ export const GestaoClassificacoes: React.FC<GestaoClassificacoesProps> = ({
     const autoKey = getAutoKey(militar);
     const effectiveKey = getEffectiveKey(militar);
     const isReclassificado = effectiveKey !== autoKey;
-    const isOficial = isOficialPostoGraduacao(militar.postoGraduacao);
-    const autoTag = DISPLAY_TAG_MAP.get(autoKey) || autoKey;
-    const currentSelectValue = slotFuncao ? `${effectiveKey}::${slotFuncao}` : effectiveKey;
+    const funcaoDisplay =
+      slotFuncao || militar.funcao?.trim() || militar.situacao?.trim() || topic.nomeCompleto;
 
     return (
       <div
         key={militar.id}
+        role="button"
+        tabIndex={0}
         draggable
         onDragStart={(e) => handleDragStart(e, militar)}
         onDragEnd={handleDragEnd}
         onTouchStart={(e) => startTouchLongPress(e, militar)}
-        className={`px-4 py-3 flex flex-col lg:flex-row lg:items-center justify-between gap-3 transition-colors select-none cursor-grab active:cursor-grabbing ${
+        onClick={() => {
+          if (didTouchDragRef.current) {
+            didTouchDragRef.current = false;
+            return;
+          }
+          setSelectedMilitarId(militar.id);
+        }}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            setSelectedMilitarId(militar.id);
+          }
+        }}
+        title="Clique para ver detalhes, alterar classificação ou arraste para mover"
+        className={`group rounded-xl border px-2.5 py-2 sm:px-3.5 sm:py-2.5 transition-all select-none cursor-pointer active:scale-[0.995] ${
           draggingMilitarId === militar.id
-            ? 'opacity-50 bg-blue-50'
+            ? 'opacity-45 bg-blue-50 border-blue-300'
             : isReclassificado
-            ? 'bg-amber-50/95 hover:bg-amber-100/75 border-l-4 border-l-amber-500'
-            : 'hover:bg-slate-50/70'
+            ? 'bg-amber-50/90 hover:bg-amber-100/75 border-amber-200 border-l-4 border-l-amber-400'
+            : 'bg-slate-50/80 hover:bg-slate-100/80 border-slate-200/85'
         }`}
       >
-        <div className="flex items-start sm:items-center gap-2.5 min-w-0">
-          <span
-            title="Clique no nome e arraste para qualquer outra vaga ou classificação"
-            className="p-1 text-slate-400 hover:text-slate-700 shrink-0"
-          >
-            <GripVertical size={15} />
-          </span>
-
-          <span
-            className={`inline-flex items-center justify-center px-2 py-1 rounded-md font-mono text-[11px] font-semibold tabular-nums shrink-0 ${
-              isReclassificado
-                ? 'bg-amber-200/80 text-amber-950 border border-amber-300'
-                : 'bg-slate-100 text-slate-600'
-            }`}
-          >
-            {vagaLabel}
-          </span>
-
-          <div className="min-w-0">
-            <div className="flex items-center gap-2 flex-wrap">
-              {slotFuncao && (
-                <span className="inline-flex items-center gap-1 text-[11px] font-bold px-2 py-0.5 rounded-md bg-[#0F2447]/8 text-[#0F2447] border border-[#0F2447]/20">
-                  <Briefcase size={11} className="shrink-0" />
-                  <span>{slotFuncao}</span>
-                </span>
-              )}
-
-              <span
-                title="Arraste pelo nome para mover para outra patente, função ou graduação"
-                className={`text-xs font-extrabold ${
-                  isReclassificado ? 'text-amber-950' : 'text-[#0F2447]'
+        <div className="grid grid-cols-[minmax(0,1.2fr)_1px_minmax(0,1fr)] sm:grid-cols-[minmax(0,1.35fr)_1px_minmax(0,1fr)] items-center gap-2 sm:gap-3">
+          {/* Coluna Esquerda — Função / Vaga */}
+          <div className="flex items-start gap-2 min-w-0">
+            <OfficerCapIcon
+              className={`w-4 h-4 mt-0.5 shrink-0 ${
+                isReclassificado ? 'text-amber-800' : 'text-[#0F2447]'
+              }`}
+            />
+            <div className="min-w-0">
+              <p
+                className={`text-xs sm:text-[13px] font-extrabold leading-snug break-words ${
+                  isReclassificado ? 'text-amber-950' : 'text-slate-900'
                 }`}
               >
-                {militar.postoGraduacao} {militar.nomeGuerra}
-              </span>
-
-              {/* Indicação explícita QOEM / QOE ao lado dos oficiais */}
-              {isOficial && (
-                <div
-                  draggable={false}
-                  onMouseDown={(e) => e.stopPropagation()}
-                  onTouchStart={(e) => e.stopPropagation()}
-                  className="inline-flex items-center rounded-md border border-slate-200 bg-white overflow-hidden shadow-2xs"
-                  title="Quadro do oficial: QOEM ou QOE"
-                >
-                  {(['QOEM', 'QOE'] as QuadroOficial[]).map((quadro) => {
-                    const selected = (militar.quadroOficial || 'QOEM') === quadro;
-                    return (
-                      <button
-                        key={quadro}
-                        type="button"
-                        draggable={false}
-                        onClick={() => onUpdateQuadroOficial(militar.id, quadro)}
-                        className={`px-1.5 py-0.5 text-[10px] font-bold transition-colors cursor-pointer ${
-                          selected
-                            ? quadro === 'QOEM'
-                              ? 'bg-indigo-600 text-white'
-                              : 'bg-teal-600 text-white'
-                            : 'text-slate-400 hover:text-slate-700 hover:bg-slate-50'
-                        }`}
-                      >
-                        {quadro}
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
-
-              {isOficial && !militar.quadroOficial && (
-                <span className="text-[10px] font-semibold text-amber-800 bg-amber-50 border border-amber-200 px-1.5 py-0.5 rounded">
-                  Padrão QOEM (clique p/ ajustar)
-                </span>
-              )}
-
-              {isReclassificado && (
-                <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-md bg-amber-200/90 text-amber-950 border border-amber-400">
-                  <ArrowRightLeft size={11} />
-                  <span>
-                    Origem: {autoTag} → Vaga de {topic.displayTag}
-                  </span>
-                </span>
-              )}
-
-              <span className="text-[11px] font-mono text-slate-500 bg-white/80 border border-slate-200/80 px-1.5 py-0.5 rounded">
-                Mat. {militar.matricula}
+                {funcaoDisplay}
+              </p>
+              <span
+                className={`inline-block mt-1 px-1.5 py-0.5 rounded-md text-[10px] font-semibold tabular-nums border ${
+                  isReclassificado
+                    ? 'bg-amber-100/90 text-amber-900 border-amber-300/80'
+                    : 'bg-white text-slate-600 border-slate-200/90'
+                }`}
+              >
+                {vagaLabel}
               </span>
             </div>
-
-            <p className="text-[11px] text-slate-600 truncate mt-0.5">
-              {militar.nomeCompleto}
-              {militar.funcao ? ` • ${militar.funcao}` : ''}
-            </p>
           </div>
-        </div>
 
-        {/* Controles manuais de movimentação + status */}
-        <div
-          draggable={false}
-          onMouseDown={(e) => e.stopPropagation()}
-          onTouchStart={(e) => e.stopPropagation()}
-          className="flex flex-wrap items-center gap-2 self-start lg:self-center shrink-0 pl-6 lg:pl-0"
-        >
-          <span
-            className={`text-[11px] font-semibold px-2.5 py-0.5 rounded-md border ${getSituacaoBadgeClass(
-              militar.situacao
-            )}`}
-          >
-            {militar.situacao || 'Pronto'}
-          </span>
-
-          {/* Seletor direto para mover para qualquer classificação ou função de oficial */}
-          <select
-            value={currentSelectValue}
-            onChange={(e) => {
-              const rawVal = e.target.value;
-              const [chosenKey, chosenFuncao] = rawVal.split('::') as [
-                ClassificacaoKey,
-                string | undefined,
-              ];
-              commitReclassificacao(militar, chosenKey, chosenFuncao);
-            }}
-            title="Mover militar para outra classificação ou função"
-            className={`h-7 max-w-[240px] px-2 rounded-lg border text-[11px] font-semibold cursor-pointer focus:outline-hidden ${
-              isReclassificado
-                ? 'bg-amber-100 text-amber-950 border-amber-300'
-                : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+          {/* Linha divisória vertical discreta */}
+          <div
+            className={`w-px self-stretch my-0.5 ${
+              isReclassificado ? 'bg-amber-200/90' : 'bg-slate-200/90'
             }`}
-          >
-            {classificacoes
-              .filter((dest) => dest.previstas > 0 || dest.key === effectiveKey)
-              .map((dest) => {
-                const funcoesDest = OFICIAL_FUNCOES_POR_CLASSIFICACAO[dest.key];
-                if (funcoesDest && funcoesDest.length > 0 && dest.previstas > 0) {
-                  return (
-                    <optgroup key={dest.key} label={dest.displayTag}>
-                      {funcoesDest.slice(0, dest.previstas).map((fn) => (
-                        <option key={`${dest.key}::${fn}`} value={`${dest.key}::${fn}`}>
-                          {dest.key === autoKey && !militar.classificacaoPosto && slotFuncao === fn
-                            ? `Atual: ${dest.displayTag} — ${fn}`
-                            : `${dest.displayTag} — ${fn}`}
-                        </option>
-                      ))}
-                    </optgroup>
-                  );
-                }
-                return (
-                  <option key={dest.key} value={dest.key}>
-                    {dest.key === autoKey
-                      ? `Origem: ${dest.displayTag} (Auto)`
-                      : `Mover p/ ${dest.displayTag}`}
-                  </option>
-                );
-              })}
-          </select>
+          />
 
-          {isReclassificado && (
-            <button
-              type="button"
-              draggable={false}
-              onClick={() => onReclassificarMilitar(militar.id, null, null)}
-              title={`Retornar para classificação automática (${autoTag})`}
-              className="h-7 px-2 rounded-lg bg-white hover:bg-amber-100 text-amber-900 border border-amber-300 text-[11px] font-semibold flex items-center gap-1 cursor-pointer transition-colors"
-            >
-              <RotateCcw size={11} />
-              <span>Restaurar {autoTag}</span>
-            </button>
-          )}
+          {/* Coluna Direita — Classificado */}
+          <div className="flex items-center justify-between gap-1.5 min-w-0">
+            <div className="flex items-start gap-1.5 sm:gap-2 min-w-0">
+              <User
+                size={14}
+                className={`mt-0.5 shrink-0 ${
+                  isReclassificado ? 'text-amber-800/80' : 'text-slate-500'
+                }`}
+              />
+              <div className="min-w-0">
+                <p
+                  className={`text-xs sm:text-[13px] font-bold leading-snug truncate ${
+                    isReclassificado ? 'text-amber-950' : 'text-[#0F2447]'
+                  }`}
+                >
+                  {militar.postoGraduacao} {militar.nomeGuerra}
+                </p>
+                <div className="mt-1 flex items-center gap-1 flex-wrap">
+                  <span
+                    className={`inline-block px-1.5 py-0.5 rounded-md font-mono text-[10px] tabular-nums border ${
+                      isReclassificado
+                        ? 'bg-white/90 text-amber-900 border-amber-200'
+                        : 'bg-white text-slate-600 border-slate-200/90'
+                    }`}
+                  >
+                    Mat. {militar.matricula}
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            <ChevronRight
+              size={15}
+              className="text-slate-400 group-hover:text-[#0F2447] group-hover:translate-x-0.5 transition-all shrink-0"
+            />
+          </div>
         </div>
       </div>
     );
   };
 
   return (
-    <div className="space-y-5">
-      {/* Cabeçalho do Módulo */}
-      <div className="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
-        <div className="flex items-start sm:items-center gap-3.5">
-          <div className="w-10 h-10 rounded-xl bg-[#0F2447] text-white flex items-center justify-center shrink-0">
-            <Award size={19} />
+    <div className="space-y-3 sm:space-y-4">
+      {/* Cabeçalho Compacto de Ações */}
+      <div className="bg-white px-3.5 py-3 sm:px-4 sm:py-3.5 rounded-2xl border border-slate-200/80 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-2.5 sm:gap-3">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-[#0F2447] text-white flex items-center justify-center shrink-0">
+            <Award size={17} />
           </div>
-          <div>
-            <h2 className="text-lg font-bold text-slate-900">
-              Classificações, Funções dos Oficiais e Quadro de Vagas
+          <div className="min-w-0">
+            <h2 className="text-sm sm:text-base font-bold text-slate-900 leading-tight truncate">
+              Classificações e Quadro de Vagas
             </h2>
-            <p className="text-xs text-slate-500 mt-0.5">
-              Todo militar cadastrado no Efetivo entra automaticamente em seu quadro (QOEM, QOE ou
-              QPC). Clique no nome e arraste (ou segure no celular) para qualquer outra patente,
-              graduação ou função de oficial — militares em vaga diferente da sua origem ficam em
-              âmbar e contabilizam normalmente.
+            <p className="text-[11px] text-slate-500 truncate">
+              Toque em qualquer vaga para ver detalhes ou alterar a classificação.
             </p>
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 shrink-0">
+        <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 shrink-0">
           <button
             type="button"
             disabled={isGeneratingPdf}
@@ -1103,164 +1118,148 @@ export const GestaoClassificacoes: React.FC<GestaoClassificacoesProps> = ({
                 setIsGeneratingPdf(false);
               }
             }}
-            className="h-9 px-3.5 rounded-xl bg-white border border-slate-200 hover:bg-slate-50 disabled:opacity-60 text-[#0F2447] text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+            className="h-8 px-2.5 sm:px-3 rounded-xl bg-white border border-slate-200 hover:bg-slate-50 disabled:opacity-60 text-[#0F2447] text-[11px] sm:text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
           >
-            <FileDown size={14} />
-            <span>{isGeneratingPdf ? 'Gerando PDF...' : 'Gerar Relatório (PDF)'}</span>
+            <FileDown size={13} />
+            <span>{isGeneratingPdf ? 'Gerando...' : 'Gerar PDF'}</span>
           </button>
 
           <button
             type="button"
             onClick={handleOpenQuadroModal}
-            className="h-9 px-3.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-[#0F2447] text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+            className="h-8 px-2.5 sm:px-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-[#0F2447] text-[11px] sm:text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
           >
-            <SlidersHorizontal size={14} />
-            <span>Configurar Vagas do Quadro</span>
+            <SlidersHorizontal size={13} />
+            <span>Configurar Vagas</span>
           </button>
 
           {onOpenAddMilitar && (
             <button
               type="button"
               onClick={onOpenAddMilitar}
-              className="h-9 px-3.5 rounded-xl bg-[#0F2447] hover:bg-[#173363] text-white text-xs font-semibold flex items-center justify-center gap-1.5 shadow-2xs transition-colors cursor-pointer"
+              className="h-8 px-2.5 sm:px-3 rounded-xl bg-[#0F2447] hover:bg-[#173363] text-white text-[11px] sm:text-xs font-semibold flex items-center justify-center gap-1.5 shadow-2xs transition-colors cursor-pointer"
             >
-              <UserPlus size={14} />
-              <span>Cadastrar Militar</span>
+              <UserPlus size={13} />
+              <span>Cadastrar</span>
             </button>
           )}
         </div>
       </div>
 
-      {/* KPIs Resumidos de Vagas */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-        <div className="bg-white p-4 rounded-2xl border border-slate-200/80 shadow-xs">
-          <div className="flex items-center justify-between text-xs text-slate-500 font-medium">
-            <span>Vagas Previstas (Quadro)</span>
-            <Shield size={15} className="text-[#0F2447]" />
+      {/* KPIs Compactos de Vagas */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-2 sm:gap-3">
+        <div className="bg-white px-3 py-2.5 sm:p-3.5 rounded-2xl border border-slate-200/80 shadow-xs">
+          <div className="flex items-center justify-between text-[11px] text-slate-500 font-medium">
+            <span>Vagas Previstas</span>
+            <Shield size={14} className="text-[#0F2447] shrink-0" />
           </div>
-          <div className="mt-2 flex items-baseline gap-2 flex-wrap">
-            <span className="text-2xl font-extrabold text-slate-900 tabular-nums">
+          <div className="mt-1 flex items-baseline gap-1.5 flex-wrap">
+            <span className="text-lg sm:text-2xl font-extrabold text-slate-900 tabular-nums">
               {metrics.totalPrevistas}
             </span>
-            <span className="text-[11px] text-slate-500 font-medium">
-              {metrics.totalOficiaisPrevistas} Oficiais • {metrics.totalPracasPrevistas} Praças
+            <span className="text-[10px] sm:text-[11px] text-slate-500 font-medium">
+              {metrics.totalOficiaisPrevistas} Of. • {metrics.totalPracasPrevistas} Pr.
             </span>
           </div>
         </div>
 
-        <div className="bg-white p-4 rounded-2xl border border-slate-200/80 shadow-xs">
-          <div className="flex items-center justify-between text-xs text-slate-500 font-medium">
-            <span>Vagas Preenchidas</span>
-            <Users size={15} className="text-blue-600" />
+        <div className="bg-white px-3 py-2.5 sm:p-3.5 rounded-2xl border border-slate-200/80 shadow-xs">
+          <div className="flex items-center justify-between text-[11px] text-slate-500 font-medium">
+            <span>Preenchidas</span>
+            <Users size={14} className="text-blue-600 shrink-0" />
           </div>
-          <div className="mt-2 flex items-baseline gap-2">
-            <span className="text-2xl font-extrabold text-[#0F2447] tabular-nums">
+          <div className="mt-1 flex items-baseline gap-1.5">
+            <span className="text-lg sm:text-2xl font-extrabold text-[#0F2447] tabular-nums">
               {metrics.totalPreenchidas}
             </span>
-            <span className="text-[11px] text-slate-400">
-              de {metrics.totalPrevistas} previstas
+            <span className="text-[10px] sm:text-[11px] text-slate-400">
+              de {metrics.totalPrevistas}
             </span>
           </div>
         </div>
 
-        <div className="bg-white p-4 rounded-2xl border border-slate-200/80 shadow-xs">
-          <div className="flex items-center justify-between text-xs text-slate-500 font-medium">
-            <span>Vagas Restantes</span>
-            <CircleDashed size={15} className="text-emerald-600" />
+        <div className="bg-white px-3 py-2.5 sm:p-3.5 rounded-2xl border border-slate-200/80 shadow-xs">
+          <div className="flex items-center justify-between text-[11px] text-slate-500 font-medium">
+            <span>Restantes</span>
+            <CircleDashed size={14} className="text-emerald-600 shrink-0" />
           </div>
-          <div className="mt-2 flex items-baseline gap-2">
-            <span className="text-2xl font-extrabold text-emerald-700 tabular-nums">
+          <div className="mt-1 flex items-baseline gap-1.5">
+            <span className="text-lg sm:text-2xl font-extrabold text-emerald-700 tabular-nums">
               {metrics.totalRestantes}
             </span>
-            <span className="text-[11px] text-slate-400">em aberto no quadro</span>
+            <span className="text-[10px] sm:text-[11px] text-slate-400">em aberto</span>
           </div>
         </div>
 
-        <div className="bg-white p-4 rounded-2xl border border-amber-200/80 shadow-xs bg-amber-50/30">
-          <div className="flex items-center justify-between text-xs text-amber-800 font-medium">
-            <span>Em Outra Classificação</span>
-            <ArrowRightLeft size={15} className="text-amber-600" />
+        <div className="bg-amber-50/40 px-3 py-2.5 sm:p-3.5 rounded-2xl border border-amber-200/80 shadow-xs">
+          <div className="flex items-center justify-between text-[11px] text-amber-800 font-medium">
+            <span>Em Outra Vaga</span>
+            <ArrowRightLeft size={14} className="text-amber-600 shrink-0" />
           </div>
-          <div className="mt-2 flex items-baseline gap-2">
-            <span className="text-2xl font-extrabold text-amber-700 tabular-nums">
+          <div className="mt-1 flex items-baseline gap-1.5">
+            <span className="text-lg sm:text-2xl font-extrabold text-amber-700 tabular-nums">
               {metrics.reclassificadosCount}
             </span>
-            <span className="text-[11px] text-amber-700/80">alerta visual ativo</span>
+            <span className="text-[10px] sm:text-[11px] text-amber-700/80">fora da origem</span>
           </div>
         </div>
       </div>
 
-      {/* Barra de Busca, Filtros e Legenda */}
-      <div className="bg-white p-4 rounded-2xl border border-slate-200/80 shadow-xs space-y-3">
+      {/* Barra de Busca e Filtros */}
+      <div className="bg-white p-2.5 sm:p-3.5 rounded-2xl border border-slate-200/80 shadow-xs space-y-2.5">
         <div className="relative">
           <Search
-            size={15}
-            className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400"
+            size={14}
+            className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"
           />
           <input
             type="text"
             value={searchTerm}
             onChange={(e) => setSearchTerm(e.target.value)}
-            placeholder="Buscar por posto/quadro (TC QOEM, CAP QOE, 3º SGT QPC), função (Coordenador da P1, 1º Pelotão...), nome ou matrícula..."
-            className="w-full h-10 pl-9 pr-3.5 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-900 placeholder:text-slate-400 focus:bg-white focus:outline-hidden focus:ring-2 focus:ring-[#0F2447]/15"
+            placeholder="Buscar posto, função, nome ou matrícula..."
+            className="w-full h-9 pl-8 pr-3 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-900 placeholder:text-slate-400 focus:bg-white focus:outline-hidden focus:ring-2 focus:ring-[#0F2447]/15"
           />
         </div>
 
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-          <div className="flex flex-wrap items-center gap-1.5">
-            {filterButtons.map((btn) => {
-              const active = activeFilter === btn.id;
-              return (
-                <button
-                  key={btn.id}
-                  type="button"
-                  onClick={() => setActiveFilter(btn.id)}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer ${
-                    active
-                      ? 'bg-[#0F2447] text-white'
-                      : 'bg-slate-100 text-slate-600 hover:bg-slate-200/70 hover:text-slate-900'
+        <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 sm:flex-wrap">
+          {filterButtons.map((btn) => {
+            const active = activeFilter === btn.id;
+            return (
+              <button
+                key={btn.id}
+                type="button"
+                onClick={() => setActiveFilter(btn.id)}
+                className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                  active
+                    ? 'bg-[#0F2447] text-white'
+                    : 'bg-slate-100 text-slate-600 hover:bg-slate-200/70 hover:text-slate-900'
+                }`}
+              >
+                <span>{btn.label}</span>
+                <span
+                  className={`text-[10px] font-mono px-1.5 py-0.5 rounded-md tabular-nums ${
+                    active ? 'bg-white/20 text-white' : 'bg-white text-slate-600'
                   }`}
                 >
-                  <span>{btn.label}</span>
-                  <span
-                    className={`text-[10px] font-mono px-1.5 py-0.5 rounded-md tabular-nums ${
-                      active ? 'bg-white/20 text-white' : 'bg-white text-slate-600'
-                    }`}
-                  >
-                    {btn.count}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-
-          <div className="flex flex-wrap items-center gap-3 text-[11px] text-slate-500">
-            <span className="inline-flex items-center gap-1.5">
-              <span className="w-2.5 h-2.5 rounded-xs bg-amber-400 border border-amber-500 inline-block" />
-              Ocupando vaga fora de sua graduação/quadro
-            </span>
-          </div>
+                  {btn.count}
+                </span>
+              </button>
+            );
+          })}
         </div>
       </div>
 
       {/* Aviso contextual fixo durante arraste */}
       {draggingMilitar && (
-        <div className="sticky top-20 z-30 bg-[#0F2447] text-white px-4 py-3 rounded-2xl shadow-lg flex items-center justify-between gap-3 text-xs">
-          <div className="flex items-center gap-2">
-            <GripVertical size={15} className="text-amber-300 shrink-0" />
-            <span>
-              Arrastando{' '}
-              <strong>
-                {draggingMilitar.postoGraduacao}
-                {isOficialPostoGraduacao(draggingMilitar.postoGraduacao)
-                  ? ` ${draggingMilitar.quadroOficial || 'QOEM'}`
-                  : ''}{' '}
-                {draggingMilitar.nomeGuerra}
-              </strong>
-              . Solte sobre qualquer função de oficial ou quadro de praças abaixo para preencher a
-              vaga.
-            </span>
-          </div>
+        <div className="sticky top-16 z-30 bg-[#0F2447] text-white px-3.5 py-2.5 rounded-2xl shadow-lg flex items-center gap-2 text-xs">
+          <GripVertical size={15} className="text-amber-300 shrink-0" />
+          <span>
+            Arrastando{' '}
+            <strong>
+              {draggingMilitar.postoGraduacao} {draggingMilitar.nomeGuerra}
+            </strong>
+            . Solte sobre qualquer vaga abaixo para mover.
+          </span>
         </div>
       )}
 
@@ -1280,9 +1279,9 @@ export const GestaoClassificacoes: React.FC<GestaoClassificacoesProps> = ({
         </div>
       )}
 
-      {/* Lista dos Tópicos de Classificação com Vagas (QOEM, QOE e Praças QPC) */}
+      {/* Lista Compacta dos Grupos de Classificação */}
       {filteredClassificacoes.length === 0 ? (
-        <div className="bg-white rounded-2xl border border-slate-200/80 shadow-xs p-8 text-center">
+        <div className="bg-white rounded-2xl border border-slate-200/80 shadow-xs p-6 text-center">
           <p className="text-xs font-semibold text-slate-700">
             Nenhuma classificação ou militar encontrado para o filtro aplicado.
           </p>
@@ -1292,7 +1291,7 @@ export const GestaoClassificacoes: React.FC<GestaoClassificacoesProps> = ({
               setSearchTerm('');
               setActiveFilter('todos');
             }}
-            className="mt-3 px-3.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-xs font-semibold text-[#0F2447] cursor-pointer"
+            className="mt-2.5 px-3.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-xs font-semibold text-[#0F2447] cursor-pointer"
           >
             Limpar filtros
           </button>
@@ -1317,22 +1316,6 @@ export const GestaoClassificacoes: React.FC<GestaoClassificacoesProps> = ({
                 ? 100
                 : 0;
 
-            const topicBadgeColor =
-              topic.categoria === 'Oficiais QOEM'
-                ? 'bg-indigo-50 text-indigo-800 border-indigo-200/80'
-                : topic.categoria === 'Oficiais QOE'
-                ? 'bg-teal-50 text-teal-800 border-teal-200/80'
-                : 'bg-slate-100 text-slate-700 border-slate-200';
-
-            const topicTagBg =
-              topic.militares.length === 0 && !hasNamedSlots
-                ? 'bg-slate-100 text-slate-500 border border-slate-200'
-                : topic.categoria === 'Oficiais QOEM'
-                ? 'bg-indigo-900 text-white'
-                : topic.categoria === 'Oficiais QOE'
-                ? 'bg-teal-800 text-white'
-                : 'bg-[#0F2447] text-white';
-
             return (
               <div
                 key={topic.key}
@@ -1352,235 +1335,592 @@ export const GestaoClassificacoes: React.FC<GestaoClassificacoesProps> = ({
                   }
                 }}
                 onDrop={(e) => handleDropOnTarget(e, topic.key)}
-                className={`bg-white rounded-2xl border shadow-xs overflow-hidden transition-all ${
+                className={`bg-white rounded-2xl border shadow-xs p-3 sm:p-4 space-y-2.5 transition-all ${
                   isTopicDragTarget
                     ? 'border-blue-600 ring-2 ring-blue-500/40 bg-blue-50/30'
                     : dropAllowedOnTopic
                     ? 'border-amber-400 border-dashed ring-1 ring-amber-300/70'
-                    : 'border-slate-200/80'
+                    : 'border-slate-200/85'
                 }`}
               >
-                {/* Cabeçalho do Tópico de Classificação */}
-                <div className="px-4 py-3.5 bg-slate-50/60 border-b border-slate-100 space-y-2.5">
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                    <div className="flex items-center gap-3 min-w-0">
-                      <span
-                        className={`inline-flex items-center justify-center min-w-[104px] h-8 px-2.5 rounded-lg text-xs font-bold tracking-tight shrink-0 ${topicTagBg}`}
-                      >
-                        {topic.displayTag}
+                {/* A) Cabeçalho do Grupo */}
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center flex-wrap gap-1.5 sm:gap-2 min-w-0">
+                    <span className="inline-flex items-center justify-center px-3 py-1 rounded-lg text-xs sm:text-sm font-extrabold tracking-tight bg-[#0F2447] text-white shrink-0">
+                      {topic.displayTag}
+                    </span>
+
+                    <span className="inline-flex items-center px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-blue-50/90 text-[#0F2447] border border-blue-200/80 shrink-0">
+                      {topic.categoria}
+                    </span>
+
+                    {topic.reclassificadosNaVaga > 0 && (
+                      <span className="inline-flex items-center px-2.5 py-1 rounded-lg text-[11px] font-bold bg-amber-100 text-amber-900 border border-amber-300 shrink-0">
+                        {topic.reclassificadosNaVaga} de outra graduação/quadro
                       </span>
-
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-2 flex-wrap">
-                          <h3 className="text-sm font-bold text-slate-900 truncate">
-                            {topic.nomeCompleto}
-                          </h3>
-                          <span
-                            className={`text-[10px] font-semibold px-2 py-0.5 rounded-md border ${topicBadgeColor}`}
-                          >
-                            {topic.categoria}
-                          </span>
-                          {topic.reclassificadosNaVaga > 0 && (
-                            <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-amber-100 text-amber-900 border border-amber-300">
-                              {topic.reclassificadosNaVaga} de outra graduação/quadro
-                            </span>
-                          )}
-                        </div>
-                        <p className="text-[11px] text-slate-500">{topic.subgrupo}</p>
-                      </div>
-                    </div>
-
-                    {/* Contadores explícitos de Vagas Preenchidas vs Restantes */}
-                    <div className="flex flex-wrap items-center gap-2 shrink-0">
-                      <span className="px-2.5 py-1 rounded-lg text-xs font-bold tabular-nums border bg-blue-50 text-[#0F2447] border-blue-200">
-                        Preenchidas: {topic.preenchidas}/{topic.previstas}
-                      </span>
-
-                      {topic.excedente > 0 ? (
-                        <span className="px-2.5 py-1 rounded-lg text-xs font-bold tabular-nums border bg-rose-50 text-rose-700 border-rose-200">
-                          Excedente: +{topic.excedente}
-                        </span>
-                      ) : (
-                        <span
-                          className={`px-2.5 py-1 rounded-lg text-xs font-bold tabular-nums border ${
-                            topic.restantes > 0
-                              ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                              : 'bg-slate-100 text-slate-600 border-slate-200'
-                          }`}
-                        >
-                          Restantes: {topic.restantes}
-                        </span>
-                      )}
-
-                      {(topic.militares.length > 0 || hasNamedSlots) && (
-                        <button
-                          type="button"
-                          onClick={() => toggleCollapse(topic.key)}
-                          aria-label={isCollapsed ? 'Expandir vagas' : 'Recolher vagas'}
-                          className="w-8 h-8 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 text-slate-600 flex items-center justify-center cursor-pointer transition-colors"
-                        >
-                          {isCollapsed ? <ChevronDown size={15} /> : <ChevronUp size={15} />}
-                        </button>
-                      )}
-                    </div>
+                    )}
                   </div>
 
-                  {/* Barra de preenchimento do quadro */}
-                  <div className="flex items-center gap-2.5">
-                    <div className="flex-1 h-1.5 rounded-full bg-slate-200/80 overflow-hidden">
+                  {(topic.militares.length > 0 || hasNamedSlots) && (
+                    <button
+                      type="button"
+                      onClick={() => toggleCollapse(topic.key)}
+                      aria-label={isCollapsed ? 'Expandir vagas' : 'Recolher vagas'}
+                      className="w-7 h-7 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-600 flex items-center justify-center cursor-pointer transition-colors shrink-0"
+                    >
+                      {isCollapsed ? <ChevronDown size={15} /> : <ChevronUp size={15} />}
+                    </button>
+                  )}
+                </div>
+
+                {/* B) Indicadores de Vagas em Linha Horizontal Única */}
+                <div className="bg-slate-50 border border-slate-200/80 rounded-xl px-2.5 sm:px-3 py-1.5 flex flex-wrap sm:flex-nowrap items-center justify-between gap-x-2 gap-y-1">
+                  <div className="flex items-center flex-wrap gap-x-1.5 gap-y-0.5 text-[11px] sm:text-xs text-slate-600 tabular-nums">
+                    <Users size={14} className="text-[#0F2447] shrink-0 mr-0.5" />
+                    <span>
+                      Total de vagas:{' '}
+                      <strong className="text-slate-900 font-bold">{topic.previstas}</strong>
+                    </span>
+                    <span className="text-slate-300">|</span>
+                    <span>
+                      Preenchidas:{' '}
+                      <strong className="text-slate-900 font-bold">{topic.preenchidas}</strong>
+                    </span>
+                    <span className="text-slate-300">|</span>
+                    {topic.excedente > 0 ? (
+                      <span>
+                        Excedente:{' '}
+                        <strong className="text-rose-700 font-bold">+{topic.excedente}</strong>
+                      </span>
+                    ) : (
+                      <span>
+                        Restantes:{' '}
+                        <strong className="text-slate-900 font-bold">{topic.restantes}</strong>
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="flex items-center gap-2 shrink-0 ml-auto">
+                    <div className="w-14 sm:w-24 h-2 rounded-full bg-slate-200 overflow-hidden">
                       <div
                         className={`h-full rounded-full transition-all duration-300 ${
-                          topic.excedente > 0
-                            ? 'bg-rose-500'
-                            : fillPercent >= 100
-                            ? 'bg-emerald-600'
-                            : topic.categoria === 'Oficiais QOE'
-                            ? 'bg-teal-600'
-                            : topic.categoria === 'Oficiais QOEM'
-                            ? 'bg-indigo-700'
-                            : 'bg-[#0F2447]'
+                          topic.excedente > 0 ? 'bg-rose-500' : 'bg-emerald-600'
                         }`}
                         style={{ width: `${fillPercent}%` }}
                       />
                     </div>
-                    <span className="text-[10px] font-mono text-slate-500 tabular-nums shrink-0">
-                      {fillPercent}% ocupado
+                    <span className="text-[11px] sm:text-xs font-bold text-slate-700 tabular-nums w-9 text-right">
+                      {fillPercent}%
                     </span>
                   </div>
-
-                  {isTopicDragTarget && (
-                    <div className="px-3 py-1.5 rounded-lg bg-blue-600 text-white text-[11px] font-semibold text-center">
-                      Solte aqui para preencher uma vaga em {topic.displayTag} ({topic.nomeCompleto})
-                    </div>
-                  )}
                 </div>
 
-                {/* Corpo da Classificação */}
+                {isTopicDragTarget && (
+                  <div className="px-3 py-1.5 rounded-lg bg-blue-600 text-white text-[11px] font-semibold text-center">
+                    Solte aqui para preencher uma vaga em {topic.displayTag}
+                  </div>
+                )}
+
+                {/* C) Identificação das Funções e Militares em Duas Colunas */}
                 {isEmpty ? (
-                  <div className="px-4 py-3 flex items-center justify-between gap-3 text-xs text-slate-500">
+                  <div className="px-3 py-2.5 rounded-xl bg-slate-50/70 border border-dashed border-slate-200 flex items-center justify-between gap-2 text-[11px] text-slate-500">
                     <div className="flex items-center gap-2">
                       <CircleDashed size={14} className="text-slate-400 shrink-0" />
                       <span>
                         {dropAllowedOnTopic
                           ? `Solte aqui para preencher uma vaga em ${topic.displayTag}.`
-                          : `Quadro previsto com ${topic.previstas} ${
-                              topic.previstas === 1 ? 'vaga' : 'vagas'
-                            } — nenhuma preenchida até o momento (${topic.restantes} ${
-                              topic.restantes === 1 ? 'restante' : 'restantes'
+                          : `Nenhuma classificação preenchida (${topic.restantes} ${
+                              topic.restantes === 1 ? 'vaga restante' : 'vagas restantes'
                             }).`}
                       </span>
                     </div>
-                    <span className="hidden sm:inline-block text-[11px] font-mono text-slate-400 shrink-0">
-                      0/{topic.previstas} ocupadas
-                    </span>
                   </div>
                 ) : (
                   !isCollapsed && (
-                    <div className="divide-y divide-slate-100">
-                      {/* Vagas nomeadas dos Oficiais (18 funções distribuídas) */}
-                      {topic.namedSlots.map((slot) => {
-                        const vagaNum = String(slot.index + 1).padStart(2, '0');
-                        const slotDropAllowed = draggingMilitar
-                          ? canDropOnTarget(draggingMilitar, topic.key, slot.funcaoNome)
-                          : false;
-                        const isSlotDragTarget =
-                          dragOverTarget?.key === topic.key &&
-                          dragOverTarget?.funcao === slot.funcaoNome &&
-                          slotDropAllowed;
+                    <div className="space-y-1.5">
+                      {/* Cabeçalho das 2 colunas */}
+                      <div className="grid grid-cols-[minmax(0,1.2fr)_1px_minmax(0,1fr)] sm:grid-cols-[minmax(0,1.35fr)_1px_minmax(0,1fr)] gap-2 sm:gap-3 px-2.5 sm:px-3.5 pt-0.5">
+                        <span className="text-[11px] font-semibold text-slate-500">
+                          Função / Vaga
+                        </span>
+                        <span aria-hidden="true" />
+                        <span className="text-[11px] font-semibold text-slate-500">
+                          Classificado
+                        </span>
+                      </div>
 
-                        return (
-                          <div
-                            key={`${topic.key}-${slot.funcaoNome}`}
-                            data-classificacao-key={topic.key}
-                            data-classificacao-funcao={slot.funcaoNome}
-                            onDragOver={(e) => {
-                              if (slotDropAllowed) {
-                                e.preventDefault();
-                                e.stopPropagation();
-                                e.dataTransfer.dropEffect = 'move';
-                                if (
-                                  dragOverTarget?.key !== topic.key ||
-                                  dragOverTarget?.funcao !== slot.funcaoNome
-                                ) {
-                                  setDragOverTarget({
-                                    key: topic.key,
-                                    funcao: slot.funcaoNome,
-                                  });
+                      {/* Linhas compactas */}
+                      <div className="space-y-1.5">
+                        {topic.namedSlots.map((slot) => {
+                          const vagaNum = String(slot.index + 1).padStart(2, '0');
+                          const vagaLabel = `Vaga ${vagaNum}`;
+                          const slotDropAllowed = draggingMilitar
+                            ? canDropOnTarget(draggingMilitar, topic.key, slot.funcaoNome)
+                            : false;
+                          const isSlotDragTarget =
+                            dragOverTarget?.key === topic.key &&
+                            dragOverTarget?.funcao === slot.funcaoNome &&
+                            slotDropAllowed;
+
+                          return (
+                            <div
+                              key={`${topic.key}-${slot.funcaoNome}`}
+                              data-classificacao-key={topic.key}
+                              data-classificacao-funcao={slot.funcaoNome}
+                              onDragOver={(e) => {
+                                if (slotDropAllowed) {
+                                  e.preventDefault();
+                                  e.stopPropagation();
+                                  e.dataTransfer.dropEffect = 'move';
+                                  if (
+                                    dragOverTarget?.key !== topic.key ||
+                                    dragOverTarget?.funcao !== slot.funcaoNome
+                                  ) {
+                                    setDragOverTarget({
+                                      key: topic.key,
+                                      funcao: slot.funcaoNome,
+                                    });
+                                  }
                                 }
-                              }
-                            }}
-                            onDragLeave={(e) => {
-                              if (!e.currentTarget.contains(e.relatedTarget as Node)) {
-                                if (
-                                  dragOverTarget?.key === topic.key &&
-                                  dragOverTarget?.funcao === slot.funcaoNome
-                                ) {
-                                  setDragOverTarget(null);
+                              }}
+                              onDragLeave={(e) => {
+                                if (!e.currentTarget.contains(e.relatedTarget as Node)) {
+                                  if (
+                                    dragOverTarget?.key === topic.key &&
+                                    dragOverTarget?.funcao === slot.funcaoNome
+                                  ) {
+                                    setDragOverTarget(null);
+                                  }
                                 }
-                              }
-                            }}
-                            onDrop={(e) => handleDropOnTarget(e, topic.key, slot.funcaoNome)}
-                            className={`transition-colors ${
-                              isSlotDragTarget
-                                ? 'bg-blue-50 ring-2 ring-inset ring-blue-500/50'
-                                : ''
-                            }`}
-                          >
-                            {slot.militar ? (
-                              renderMilitarRow(
-                                slot.militar,
-                                topic,
-                                `Vaga ${vagaNum}`,
-                                slot.funcaoNome
-                              )
-                            ) : (
-                              <div className="px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600 bg-slate-50/30">
-                                <div className="flex items-center gap-2.5 min-w-0">
-                                  <span className="inline-flex items-center justify-center px-2 py-0.5 rounded-md font-mono text-[11px] font-semibold bg-slate-100 text-slate-500 border border-slate-200 tabular-nums shrink-0">
-                                    Vaga {vagaNum}
-                                  </span>
-                                  <span className="inline-flex items-center gap-1.5 font-semibold text-slate-700">
-                                    <Briefcase size={13} className="text-slate-400 shrink-0" />
-                                    <span>{slot.funcaoNome}</span>
-                                  </span>
-                                </div>
-                                <span
-                                  className={`text-[11px] font-semibold px-2 py-0.5 rounded-md border shrink-0 ${
+                              }}
+                              onDrop={(e) => handleDropOnTarget(e, topic.key, slot.funcaoNome)}
+                              className={`rounded-xl transition-all ${
+                                isSlotDragTarget ? 'ring-2 ring-blue-500 bg-blue-50/40' : ''
+                              }`}
+                            >
+                              {slot.militar ? (
+                                renderCompactRow(slot.militar, topic, vagaLabel, slot.funcaoNome)
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setOpenSlotSearch('');
+                                    setOpenSlotTarget({
+                                      topicKey: topic.key,
+                                      displayTag: topic.displayTag,
+                                      funcaoNome: slot.funcaoNome,
+                                      vagaLabel,
+                                    });
+                                  }}
+                                  className={`w-full text-left rounded-xl border px-2.5 py-2 sm:px-3.5 sm:py-2.5 transition-colors cursor-pointer ${
                                     isSlotDragTarget
-                                      ? 'bg-blue-600 text-white border-blue-600'
+                                      ? 'bg-blue-50 border-blue-400'
                                       : slotDropAllowed
-                                      ? 'bg-amber-50 text-amber-800 border-amber-300'
-                                      : 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                      ? 'bg-amber-50/60 border-amber-300 border-dashed'
+                                      : 'bg-slate-50/50 hover:bg-slate-100/70 border-dashed border-slate-200'
                                   }`}
                                 >
-                                  {isSlotDragTarget
-                                    ? 'Solte para ocupar esta função'
-                                    : slotDropAllowed
-                                    ? 'Soltar aqui (Em aberto)'
-                                    : 'Vaga em aberto (1)'}
-                                </span>
-                              </div>
-                            )}
-                          </div>
-                        );
-                      })}
+                                  <div className="grid grid-cols-[minmax(0,1.2fr)_1px_minmax(0,1fr)] sm:grid-cols-[minmax(0,1.35fr)_1px_minmax(0,1fr)] items-center gap-2 sm:gap-3">
+                                    <div className="flex items-start gap-2 min-w-0">
+                                      <OfficerCapIcon className="w-4 h-4 mt-0.5 text-slate-400 shrink-0" />
+                                      <div className="min-w-0">
+                                        <p className="text-xs sm:text-[13px] font-extrabold text-slate-700 leading-snug break-words">
+                                          {slot.funcaoNome}
+                                        </p>
+                                        <span className="inline-block mt-1 px-1.5 py-0.5 rounded-md text-[10px] font-semibold tabular-nums bg-white text-slate-500 border border-slate-200">
+                                          {vagaLabel}
+                                        </span>
+                                      </div>
+                                    </div>
 
-                      {/* Demais militares (Praças QPC ou oficiais excedentes) */}
-                      {topic.unslottedMilitares.map((militar, idx) =>
-                        renderMilitarRow(
-                          militar,
-                          topic,
-                          hasNamedSlots
-                            ? `Exced. ${String(idx + 1).padStart(2, '0')}`
-                            : `Vaga ${String(idx + 1).padStart(2, '0')}`
-                        )
-                      )}
+                                    <div className="w-px self-stretch bg-slate-200/90 my-0.5" />
+
+                                    <div className="flex items-center justify-between gap-1.5 min-w-0">
+                                      <div className="flex items-center gap-1.5 min-w-0">
+                                        <CircleDashed
+                                          size={14}
+                                          className="text-emerald-600 shrink-0"
+                                        />
+                                        <div className="min-w-0">
+                                          <p className="text-xs font-bold text-emerald-700 truncate">
+                                            {isSlotDragTarget
+                                              ? 'Solte aqui'
+                                              : 'Vaga em aberto'}
+                                          </p>
+                                          <p className="text-[10px] text-slate-500 truncate">
+                                            Toque para classificar
+                                          </p>
+                                        </div>
+                                      </div>
+                                      <ChevronRight size={15} className="text-slate-400 shrink-0" />
+                                    </div>
+                                  </div>
+                                </button>
+                              )}
+                            </div>
+                          );
+                        })}
+
+                        {/* Praças QPC ou oficiais excedentes */}
+                        {topic.unslottedMilitares.map((militar, idx) =>
+                          renderCompactRow(
+                            militar,
+                            topic,
+                            hasNamedSlots
+                              ? `Exced. ${String(idx + 1).padStart(2, '0')}`
+                              : `Vaga ${String(idx + 1).padStart(2, '0')}`
+                          )
+                        )}
+                      </div>
                     </div>
                   )
                 )}
               </div>
             );
           })}
+        </div>
+      )}
+
+      {/* Modal: Detalhes e Edição da Classificação do Militar */}
+      {selectedDetail && (
+        <div
+          className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4 overflow-y-auto"
+          onClick={() => setSelectedMilitarId(null)}
+        >
+          <div
+            className="bg-white rounded-t-3xl sm:rounded-2xl max-w-lg w-full p-5 sm:p-6 shadow-2xl border border-slate-200 space-y-4 sm:my-8"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {(() => {
+              const { militar, topic, vagaLabel, slotFuncao } = selectedDetail;
+              const autoKey = getAutoKey(militar);
+              const effectiveKey = getEffectiveKey(militar);
+              const isReclassificado = effectiveKey !== autoKey;
+              const isOficial = isOficialPostoGraduacao(militar.postoGraduacao);
+              const autoTag = DISPLAY_TAG_MAP.get(autoKey) || autoKey;
+              const currentSelectValue = slotFuncao
+                ? `${effectiveKey}::${slotFuncao}`
+                : effectiveKey;
+
+              return (
+                <>
+                  <div className="flex items-start justify-between gap-3 border-b border-slate-100 pb-3">
+                    <div className="min-w-0 space-y-1">
+                      <div className="flex items-center flex-wrap gap-1.5">
+                        <span className="px-2.5 py-0.5 rounded-md text-[11px] font-extrabold bg-[#0F2447] text-white">
+                          {topic.displayTag}
+                        </span>
+                        <span className="px-2 py-0.5 rounded-md text-[11px] font-semibold bg-slate-100 text-slate-700 border border-slate-200 tabular-nums">
+                          {vagaLabel}
+                        </span>
+                        <span
+                          className={`text-[11px] font-semibold px-2 py-0.5 rounded-md border ${getSituacaoBadgeClass(
+                            militar.situacao
+                          )}`}
+                        >
+                          {militar.situacao || 'Pronto'}
+                        </span>
+                      </div>
+                      <h3 className="text-sm sm:text-base font-extrabold text-slate-900 leading-snug">
+                        {slotFuncao || militar.funcao?.trim() || topic.nomeCompleto}
+                      </h3>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => setSelectedMilitarId(null)}
+                      aria-label="Fechar detalhes"
+                      className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer shrink-0"
+                    >
+                      <X size={18} />
+                    </button>
+                  </div>
+
+                  {/* Dados Completos do Militar */}
+                  <div
+                    className={`rounded-xl border p-3.5 space-y-2 ${
+                      isReclassificado
+                        ? 'bg-amber-50/70 border-amber-200'
+                        : 'bg-slate-50/80 border-slate-200/80'
+                    }`}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <p className="text-sm font-extrabold text-[#0F2447]">
+                          {militar.postoGraduacao} {militar.nomeGuerra}
+                        </p>
+                        <p className="text-xs text-slate-700 font-medium break-words">
+                          {militar.nomeCompleto}
+                        </p>
+                      </div>
+                      <span className="px-2 py-0.5 rounded-md bg-white border border-slate-200 font-mono text-[11px] font-semibold text-slate-700 tabular-nums shrink-0">
+                        Mat. {militar.matricula}
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 pt-1 text-[11px] text-slate-600">
+                      <div className="flex items-center gap-1.5">
+                        <Briefcase size={12} className="text-slate-400 shrink-0" />
+                        <span className="truncate">
+                          Cadastro: <strong className="text-slate-800">{militar.funcao || '—'}</strong>
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        <Clock size={12} className="text-slate-400 shrink-0" />
+                        <span className="truncate">
+                          Escala: <strong className="text-slate-800">{militar.escalaTipo || '—'}</strong>
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-1.5 sm:col-span-2">
+                        <Phone size={12} className="text-slate-400 shrink-0" />
+                        <span className="truncate">
+                          Contato: <strong className="text-slate-800">{militar.contato || '—'}</strong>
+                        </span>
+                      </div>
+                    </div>
+
+                    {isReclassificado && (
+                      <div className="mt-1 px-2.5 py-1.5 rounded-lg bg-amber-100/90 border border-amber-300 text-[11px] font-bold text-amber-950 flex items-center gap-1.5">
+                        <ArrowRightLeft size={13} className="shrink-0" />
+                        <span>
+                          Origem: {autoTag} → Ocupando vaga de {topic.displayTag}
+                        </span>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Controles Preservação de Funcionalidades */}
+                  <div className="space-y-3">
+                    {isOficial && (
+                      <div className="flex items-center justify-between gap-3 p-3 rounded-xl border border-slate-200 bg-white">
+                        <div>
+                          <p className="text-xs font-bold text-slate-900">Quadro do Oficial</p>
+                          <p className="text-[11px] text-slate-500">
+                            {militar.quadroOficial
+                              ? `Definido como ${militar.quadroOficial}`
+                              : 'Padrão QOEM (clique para ajustar)'}
+                          </p>
+                        </div>
+                        <div className="inline-flex items-center rounded-lg border border-slate-200 bg-slate-50 overflow-hidden">
+                          {(['QOEM', 'QOE'] as QuadroOficial[]).map((quadro) => {
+                            const selected = (militar.quadroOficial || 'QOEM') === quadro;
+                            return (
+                              <button
+                                key={quadro}
+                                type="button"
+                                onClick={() => onUpdateQuadroOficial(militar.id, quadro)}
+                                className={`px-3 py-1.5 text-xs font-bold transition-colors cursor-pointer ${
+                                  selected
+                                    ? 'bg-[#0F2447] text-white'
+                                    : 'text-slate-500 hover:text-slate-800 hover:bg-slate-100'
+                                }`}
+                              >
+                                {quadro}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+
+                    <div className="space-y-1.5">
+                      <label className="block text-xs font-bold text-slate-700">
+                        Alterar Classificação / Função
+                      </label>
+                      <select
+                        value={currentSelectValue}
+                        onChange={(e) => {
+                          const rawVal = e.target.value;
+                          const [chosenKey, chosenFuncao] = rawVal.split('::') as [
+                            ClassificacaoKey,
+                            string | undefined,
+                          ];
+                          commitReclassificacao(militar, chosenKey, chosenFuncao);
+                        }}
+                        className={`w-full h-10 px-3 rounded-xl border text-xs font-semibold cursor-pointer focus:outline-hidden focus:ring-2 focus:ring-[#0F2447]/20 ${
+                          isReclassificado
+                            ? 'bg-amber-50 text-amber-950 border-amber-300'
+                            : 'bg-slate-50 text-slate-800 border-slate-200 hover:bg-slate-100'
+                        }`}
+                      >
+                        {classificacoes
+                          .filter((dest) => dest.previstas > 0 || dest.key === effectiveKey)
+                          .map((dest) => {
+                            const funcoesDest = OFICIAL_FUNCOES_POR_CLASSIFICACAO[dest.key];
+                            if (funcoesDest && funcoesDest.length > 0 && dest.previstas > 0) {
+                              return (
+                                <optgroup key={dest.key} label={dest.displayTag}>
+                                  {funcoesDest.slice(0, dest.previstas).map((fn) => (
+                                    <option key={`${dest.key}::${fn}`} value={`${dest.key}::${fn}`}>
+                                      {dest.key === autoKey &&
+                                      !militar.classificacaoPosto &&
+                                      slotFuncao === fn
+                                        ? `Atual: ${dest.displayTag} — ${fn}`
+                                        : `${dest.displayTag} — ${fn}`}
+                                    </option>
+                                  ))}
+                                </optgroup>
+                              );
+                            }
+                            return (
+                              <option key={dest.key} value={dest.key}>
+                                {dest.key === autoKey
+                                  ? `Origem: ${dest.displayTag} (Auto)`
+                                  : `Mover p/ ${dest.displayTag}`}
+                              </option>
+                            );
+                          })}
+                      </select>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100">
+                    {isReclassificado ? (
+                      <button
+                        type="button"
+                        onClick={() => onReclassificarMilitar(militar.id, null, null)}
+                        className="h-9 px-3 rounded-xl bg-amber-100 hover:bg-amber-200 text-amber-950 border border-amber-300 text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-colors"
+                      >
+                        <RotateCcw size={13} />
+                        <span>Restaurar {autoTag}</span>
+                      </button>
+                    ) : (
+                      <span className="text-[11px] text-slate-400">
+                        Classificação compatível com a origem ({autoTag})
+                      </span>
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={() => setSelectedMilitarId(null)}
+                      className="h-9 px-4 rounded-xl bg-[#0F2447] hover:bg-[#173363] text-white text-xs font-semibold cursor-pointer ml-auto"
+                    >
+                      Concluir
+                    </button>
+                  </div>
+                </>
+              );
+            })()}
+          </div>
+        </div>
+      )}
+
+      {/* Modal: Preencher Vaga em Aberto */}
+      {openSlotTarget && (
+        <div
+          className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4 overflow-y-auto"
+          onClick={() => setOpenSlotTarget(null)}
+        >
+          <div
+            className="bg-white rounded-t-3xl sm:rounded-2xl max-w-lg w-full p-5 sm:p-6 shadow-2xl border border-slate-200 space-y-3.5 sm:my-8"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3 border-b border-slate-100 pb-3">
+              <div>
+                <div className="flex items-center gap-1.5">
+                  <span className="px-2 py-0.5 rounded-md text-[11px] font-extrabold bg-[#0F2447] text-white">
+                    {openSlotTarget.displayTag}
+                  </span>
+                  <span className="px-2 py-0.5 rounded-md text-[11px] font-semibold bg-slate-100 text-slate-700">
+                    {openSlotTarget.vagaLabel}
+                  </span>
+                </div>
+                <h3 className="text-sm font-extrabold text-slate-900 mt-1">
+                  {openSlotTarget.funcaoNome}
+                </h3>
+                <p className="text-[11px] text-slate-500">
+                  Selecione um militar do efetivo para ocupar esta função.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setOpenSlotTarget(null)}
+                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <div className="relative">
+              <Search
+                size={14}
+                className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"
+              />
+              <input
+                type="text"
+                value={openSlotSearch}
+                onChange={(e) => setOpenSlotSearch(e.target.value)}
+                placeholder="Buscar militar por nome, matrícula ou posto..."
+                className="w-full h-9 pl-8 pr-3 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-900 focus:bg-white focus:outline-hidden focus:ring-2 focus:ring-[#0F2447]/15"
+              />
+            </div>
+
+            <div className="max-h-[45vh] overflow-y-auto space-y-1.5 pr-1">
+              {openSlotCandidates.length === 0 ? (
+                <p className="text-xs text-slate-500 text-center py-4">
+                  Nenhum militar encontrado.
+                </p>
+              ) : (
+                openSlotCandidates.map((m) => {
+                  const effKey = getEffectiveKey(m);
+                  const effTag = DISPLAY_TAG_MAP.get(effKey) || effKey;
+                  const currentFn = m.classificacaoFuncao || slotMapByMilitarId.get(m.id);
+                  return (
+                    <button
+                      key={m.id}
+                      type="button"
+                      onClick={() => {
+                        commitReclassificacao(
+                          m,
+                          openSlotTarget.topicKey,
+                          openSlotTarget.funcaoNome
+                        );
+                        setOpenSlotTarget(null);
+                      }}
+                      className="w-full text-left px-3 py-2 rounded-xl border border-slate-200/80 hover:border-[#0F2447]/40 hover:bg-slate-50 flex items-center justify-between gap-2 transition-colors cursor-pointer"
+                    >
+                      <div className="min-w-0">
+                        <p className="text-xs font-bold text-[#0F2447] truncate">
+                          {m.postoGraduacao} {m.nomeGuerra}{' '}
+                          <span className="font-mono text-[10px] font-normal text-slate-500">
+                            (Mat. {m.matricula})
+                          </span>
+                        </p>
+                        <p className="text-[11px] text-slate-500 truncate">
+                          Atual: {effTag}
+                          {currentFn ? ` — ${currentFn}` : ''}
+                        </p>
+                      </div>
+                      <ChevronRight size={14} className="text-slate-400 shrink-0" />
+                    </button>
+                  );
+                })
+              )}
+            </div>
+
+            <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-100">
+              {onOpenAddMilitar && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOpenSlotTarget(null);
+                    onOpenAddMilitar();
+                  }}
+                  className="h-9 px-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-[#0F2447] text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+                >
+                  <UserPlus size={13} />
+                  <span>Cadastrar Novo</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setOpenSlotTarget(null)}
+                className="h-9 px-3.5 rounded-xl border border-slate-200 hover:bg-slate-50 text-xs font-semibold text-slate-600 cursor-pointer ml-auto"
+              >
+                Fechar
+              </button>
+            </div>
+          </div>
         </div>
       )}
 
