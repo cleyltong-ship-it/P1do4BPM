@@ -314,8 +314,8 @@ service cloud.firestore {
 
     // Efetivo Militar (Compartilhado entre todos os usuários verificados)
     match /efetivo/{militarId} {
-      allow get: if isValidId(militarId) && isMember() && isValidId(existing().ownerId);
-      allow list: if isMember() && isValidId(existing().ownerId);
+      allow get: if isValidId(militarId) && isMember();
+      allow list: if isMember();
       allow create: if isMember()
         && isValidId(militarId)
         && isValidEfetivoMilitar(incoming())
@@ -341,8 +341,8 @@ service cloud.firestore {
 
     // Previsão de Férias (Compartilhada entre todos os usuários verificados)
     match /ferias/{feriasId} {
-      allow get: if isValidId(feriasId) && isMember() && isValidId(existing().ownerId);
-      allow list: if isMember() && isValidId(existing().ownerId);
+      allow get: if isValidId(feriasId) && isMember();
+      allow list: if isMember();
       allow create: if isMember()
         && isValidId(feriasId)
         && isValidPrevisaoFerias(incoming())
@@ -368,8 +368,8 @@ service cloud.firestore {
 
     // Dispensas Médicas & LTS (Compartilhadas entre todos os usuários verificados)
     match /dispensas/{dispensaId} {
-      allow get: if isValidId(dispensaId) && isMember() && isValidId(existing().ownerId);
-      allow list: if isMember() && isValidId(existing().ownerId);
+      allow get: if isValidId(dispensaId) && isMember();
+      allow list: if isMember();
       allow create: if isMember()
         && isValidId(dispensaId)
         && isValidDispensaMedicaLTS(incoming())
@@ -397,8 +397,8 @@ service cloud.firestore {
 
     // Supervisores (Compartilhados entre todos os usuários verificados)
     match /supervisores/{supervisorId} {
-      allow get: if isValidId(supervisorId) && isMember() && isValidId(existing().ownerId);
-      allow list: if isMember() && isValidId(existing().ownerId);
+      allow get: if isValidId(supervisorId) && isMember();
+      allow list: if isMember();
       allow create: if isMember()
         && isValidId(supervisorId)
         && isValidSupervisorOficial(incoming())
@@ -428,8 +428,8 @@ service cloud.firestore {
 
     // Operações de Supervisores (Compartilhadas; vinculada ao supervisor existente)
     match /supervisor_operacoes/{operacaoId} {
-      allow get: if isValidId(operacaoId) && isMember() && isValidId(existing().ownerId);
-      allow list: if isMember() && isValidId(existing().ownerId);
+      allow get: if isValidId(operacaoId) && isMember();
+      allow list: if isMember();
       allow create: if isMember()
         && isValidId(operacaoId)
         && isValidOperacaoSupervisor(incoming())
@@ -453,8 +453,8 @@ service cloud.firestore {
 
     // Registros de Serviços Extras (Compartilhados entre todos os usuários verificados)
     match /extras_registros/{registroId} {
-      allow get: if isValidId(registroId) && isMember() && isValidId(existing().ownerId);
-      allow list: if isMember() && isValidId(existing().ownerId);
+      allow get: if isValidId(registroId) && isMember();
+      allow list: if isMember();
       allow create: if isMember()
         && isValidId(registroId)
         && isValidExtrasRegistro(incoming())
@@ -475,8 +475,8 @@ service cloud.firestore {
 
     // Quadro de Vagas Previstas por Classificação (Compartilhado entre todos os usuários verificados)
     match /classificacao_quadros/{quadroId} {
-      allow get: if isValidId(quadroId) && isMember() && isValidId(existing().ownerId);
-      allow list: if isMember() && isValidId(existing().ownerId);
+      allow get: if isValidId(quadroId) && isMember();
+      allow list: if isMember();
       allow create: if isMember()
         && isValidId(quadroId)
         && isValidClassificacaoQuadro(incoming())

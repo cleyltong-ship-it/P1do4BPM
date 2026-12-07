@@ -74,6 +74,7 @@ import {
   fsSaveQuadroVagas,
   getClassificacaoAutomatica,
   migrateFeriasTo2027IfNeeded,
+  cleanupDemoSeedDuplicatesIfNeeded,
 } from './services/firestoreSyncService';
 import {
   INITIAL_EFETIVO,
@@ -249,7 +250,7 @@ export default function App() {
 
         const { isNewUser } = await ensureUserProfile(user);
 
-        if (isNewUser) {
+        if (isNewUser && localStorage.getItem('efetivo_militar_db_v1') !== null) {
           const localEf = getEfetivo();
           const localFer = getPrevisaoFerias(localEf);
           const localDisp = getDispensas(localEf);
@@ -263,6 +264,7 @@ export default function App() {
           );
         }
 
+        await cleanupDemoSeedDuplicatesIfNeeded();
         await migrateFeriasTo2027IfNeeded(user.uid);
 
         if (cancelled) return;
@@ -1660,7 +1662,7 @@ export default function App() {
               exit={{ opacity: 0, y: -6 }}
               transition={{ duration: 0.15 }}
             >
-              <GestaoServicosExtras firebaseUserId={user.uid} />
+              <GestaoServicosExtras firebaseUserId={cloudReady ? user.uid : undefined} />
             </motion.div>
           )}
 

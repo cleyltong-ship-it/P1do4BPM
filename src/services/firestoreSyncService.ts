@@ -28,6 +28,7 @@ import {
   SoldierService,
   SupervisorOficial,
 } from '../types';
+import { INITIAL_EFETIVO } from './efetivoDatabase';
 
 const VALID_POSTOS: PostoGraduacao[] = [
   'Cel',
@@ -1051,6 +1052,149 @@ export async function migrateFeriasTo2027IfNeeded(ownerId: string): Promise<numb
     return toMigrate.length;
   } catch (error) {
     console.warn('Migração de férias para 2027 falhou ou foi ignorada:', error);
+    return 0;
+  }
+}
+
+export async function cleanupDemoSeedDuplicatesIfNeeded(): Promise<number> {
+  const cleanupKey = 'cleanup_demo_seed_shared_v1';
+  try {
+    if (localStorage.getItem(cleanupKey) === 'done') {
+      return 0;
+    }
+  } catch {
+    // ignore
+  }
+
+  try {
+    const efetivoSnap = await getDocs(query(collection(db, 'efetivo'), limit(2000)));
+    if (efetivoSnap.empty) {
+      return 0;
+    }
+
+    const demoPairSet = new Set(
+      INITIAL_EFETIVO.map(
+        (m) => `${m.matricula.trim().toUpperCase()}|${m.nomeCompleto.trim().toUpperCase()}`
+      )
+    );
+    const demoIdSuffixes = INITIAL_EFETIVO.map((m) => m.id);
+
+    const demoEfetivoDocs: typeof efetivoSnap.docs = [];
+    const realOwnerCounts = new Map<string, number>();
+    const demoOwnerCounts = new Map<string, number>();
+
+    efetivoSnap.docs.forEach((d) => {
+      const raw = d.data();
+      const ownerId = String(raw.ownerId || '');
+      const mat = String(raw.matricula || '').trim().toUpperCase();
+      const nomeComp = String(raw.nomeCompleto || '').trim().toUpperCase();
+      const pairKey = `${mat}|${nomeComp}`;
+
+      const matchesPair = demoPairSet.has(pairKey);
+      const matchesId = demoIdSuffixes.some((suf) => d.id === suf || d.id.endsWith(`-${suf}`));
+
+      if (matchesPair && matchesId) {
+        demoEfetivoDocs.push(d);
+        if (ownerId) {
+          demoOwnerCounts.set(ownerId, (demoOwnerCounts.get(ownerId) || 0) + 1);
+        }
+      } else if (ownerId) {
+        realOwnerCounts.set(ownerId, (realOwnerCounts.get(ownerId) || 0) + 1);
+      }
+    });
+
+    const realCount = efetivoSnap.docs.length - demoEfetivoDocs.length;
+
+    if (realCount === 0 || demoEfetivoDocs.length === 0) {
+      try {
+        localStorage.setItem(cleanupKey, 'done');
+      } catch {
+        // ignore
+      }
+      return 0;
+    }
+
+    const demoOnlyOwners = new Set<string>();
+    demoOwnerCounts.forEach((_count, oid) => {
+      if (!realOwnerCounts.has(oid)) {
+        demoOnlyOwners.add(oid);
+      }
+    });
+
+    const ops: ((batch: ReturnType<typeof writeBatch>) => void)[] = [];
+    demoEfetivoDocs.forEach((d) => {
+      ops.push((b) => b.delete(doc(db, 'efetivo', d.id)));
+    });
+
+    if (demoOnlyOwners.size > 0) {
+      const [ferSnap, dispSnap, supSnap, opSnap] = await Promise.all([
+        getDocs(query(collection(db, 'ferias'), limit(2000))),
+        getDocs(query(collection(db, 'dispensas'), limit(2000))),
+        getDocs(query(collection(db, 'supervisores'), limit(1000))),
+        getDocs(query(collection(db, 'supervisor_operacoes'), limit(2000))),
+      ]);
+
+      ferSnap.docs.forEach((d) => {
+        const raw = d.data();
+        const ownerId = String(raw.ownerId || '');
+        const mat = String(raw.matricula || '').trim().toUpperCase();
+        const nome = String(raw.nome || '').trim().toUpperCase();
+        if (demoOnlyOwners.has(ownerId) && demoPairSet.has(`${mat}|${nome}`)) {
+          ops.push((b) => b.delete(doc(db, 'ferias', d.id)));
+        }
+      });
+
+      dispSnap.docs.forEach((d) => {
+        const raw = d.data();
+        const ownerId = String(raw.ownerId || '');
+        const mat = String(raw.matricula || '').trim().toUpperCase();
+        const nome = String(raw.nome || '').trim().toUpperCase();
+        if (
+          demoOnlyOwners.has(ownerId) &&
+          (demoPairSet.has(`${mat}|${nome}`) ||
+            d.id.endsWith('-disp-001') ||
+            d.id.endsWith('-disp-002') ||
+            d.id.endsWith('-disp-003'))
+        ) {
+          ops.push((b) => b.delete(doc(db, 'dispensas', d.id)));
+        }
+      });
+
+      const deletedSupIds = new Set<string>();
+      supSnap.docs.forEach((d) => {
+        const raw = d.data();
+        const ownerId = String(raw.ownerId || '');
+        const mat = String(raw.matricula || '').trim().toUpperCase();
+        const nomeComp = String(raw.nomeCompleto || '').trim().toUpperCase();
+        if (demoOnlyOwners.has(ownerId) && demoPairSet.has(`${mat}|${nomeComp}`)) {
+          deletedSupIds.add(d.id);
+          ops.push((b) => b.delete(doc(db, 'supervisores', d.id)));
+        }
+      });
+
+      if (deletedSupIds.size > 0) {
+        opSnap.docs.forEach((d) => {
+          const raw = d.data();
+          if (deletedSupIds.has(String(raw.supervisorId || ''))) {
+            ops.push((b) => b.delete(doc(db, 'supervisor_operacoes', d.id)));
+          }
+        });
+      }
+    }
+
+    if (ops.length > 0) {
+      await commitInChunks(ops);
+    }
+
+    try {
+      localStorage.setItem(cleanupKey, 'done');
+    } catch {
+      // ignore
+    }
+
+    return demoEfetivoDocs.length;
+  } catch (error) {
+    console.warn('Limpeza de registros demo duplicados ignorada:', error);
     return 0;
   }
 }
