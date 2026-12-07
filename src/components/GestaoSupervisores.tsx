@@ -24,10 +24,12 @@ import {
   isComandanteOuSubcomandante,
 } from '../services/supervisoresDatabase';
 import { generateRelatorioSupervisoresPdf } from '../services/pdfReportService';
+import { LastUpdatedBadge } from './LastUpdatedBadge';
 
 interface GestaoSupervisoresProps {
   supervisores: SupervisorOficial[];
   efetivo: EfetivoMilitar[];
+  lastUpdatedAt?: Date | null;
   onAddOficial: (
     oficial: Omit<SupervisorOficial, 'id' | 'historicoOperacoes' | 'criadoEm'>
   ) => void;
@@ -66,6 +68,7 @@ const POSTO_PESO: Record<string, number> = {
 export const GestaoSupervisores: React.FC<GestaoSupervisoresProps> = ({
   supervisores,
   efetivo,
+  lastUpdatedAt,
   onAddOficial,
   onUpdateOficial,
   onDeleteOficial,
@@ -430,6 +433,7 @@ export const GestaoSupervisores: React.FC<GestaoSupervisoresProps> = ({
             <p className="text-xs text-slate-500 mt-0.5">
               Oficiais e Subtenentes incluídos concorrentes à escala de Supervisor (exceto Comandante e Subcomandante) · Controle de operações e dias sem escalação
             </p>
+            <LastUpdatedBadge timestamp={lastUpdatedAt} className="mt-2" />
           </div>
         </div>
 

@@ -57,6 +57,8 @@ export interface EfetivoMilitar {
   quadroOficial?: QuadroOficial; // QOEM ou QOE para oficiais
   classificacaoPosto?: ClassificacaoKey | PostoGraduacao; // Reclassificação manual para outra vaga/classificação
   classificacaoFuncao?: string; // Função específica ocupada no quadro (ex: Coordenador da P1)
+  semClassificacaoVaga?: boolean; // Situação excepcional (LTS, decisão judicial, recém movimentado) sem ocupar vaga
+  semClassificacaoMotivo?: string; // Motivo informado ao lado na aba Classificações
   nomeGuerra: string;
   nomeCompleto: string;
   situacao: string; // Local na escala (ex: 'RP 01', 'Guarda do Quartel') ou ('À Disposição', 'LTS', 'Férias')
@@ -226,4 +228,22 @@ export interface SupervisorOficial {
   historicoOperacoes: OperacaoSupervisor[];
   criadoEm: string;
 }
+
+export type TabUpdateKey =
+  | 'efetivo'
+  | 'ferias'
+  | 'dispensas'
+  | 'extras'
+  | 'supervisores'
+  | 'classificacoes';
+
+export interface TabLastUpdates {
+  efetivo: Date | null;
+  ferias: Date | null;
+  dispensas: Date | null;
+  extras: Date | null;
+  supervisores: Date | null;
+  classificacoes: Date | null;
+}
+
 

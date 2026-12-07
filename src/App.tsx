@@ -29,6 +29,8 @@ import {
   QuadroOficial,
   QuadroVagasClassificacao,
   SupervisorOficial,
+  TabLastUpdates,
+  TabUpdateKey,
 } from './types';
 import {
   auth,
@@ -75,6 +77,8 @@ import {
   getClassificacaoAutomatica,
   migrateFeriasTo2027IfNeeded,
   cleanupDemoSeedDuplicatesIfNeeded,
+  subscribeTabLastUpdates,
+  touchTabLastUpdated,
 } from './services/firestoreSyncService';
 import {
   INITIAL_EFETIVO,
@@ -174,6 +178,8 @@ export default function App() {
   const [quadroVagas, setQuadroVagas] = useState<QuadroVagasClassificacao>(() => ({
     ...DEFAULT_QUADRO_VAGAS,
   }));
+  const [tabLastUpdates, setTabLastUpdates] = useState<TabLastUpdates>({});
+  const [collectionMetaDates, setCollectionMetaDates] = useState<TabLastUpdates>({});
   const [metrics, setMetrics] = useState<DashboardMetrics | null>(() =>
     calculateDashboardMetrics([])
   );
@@ -182,6 +188,26 @@ export default function App() {
   const [isImportPdfModalOpen, setIsImportPdfModalOpen] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [toastType, setToastType] = useState<'success' | 'error'>('success');
+
+  const pickLatestDate = (a?: Date | null, b?: Date | null): Date | null => {
+    if (a && b) return a.getTime() >= b.getTime() ? a : b;
+    return a || b || null;
+  };
+
+  const resolveTabDate = (key: TabUpdateKey): Date | null =>
+    pickLatestDate(tabLastUpdates[key], collectionMetaDates[key]);
+
+  const visaoGeralUpdatedAt = useMemo(() => {
+    const candidates = [
+      pickLatestDate(tabLastUpdates.efetivo, collectionMetaDates.efetivo),
+      pickLatestDate(tabLastUpdates.ferias, collectionMetaDates.ferias),
+      pickLatestDate(tabLastUpdates.dispensas, collectionMetaDates.dispensas),
+      pickLatestDate(tabLastUpdates.supervisores, collectionMetaDates.supervisores),
+      pickLatestDate(tabLastUpdates.classificacoes, collectionMetaDates.classificacoes),
+    ].filter((d): d is Date => Boolean(d));
+    if (candidates.length === 0) return null;
+    return candidates.reduce((max, cur) => (cur.getTime() > max.getTime() ? cur : max));
+  }, [tabLastUpdates, collectionMetaDates]);
 
   const currentMonthIndex = new Date().getMonth();
   const currentMonthName = MESES_DO_ANO[currentMonthIndex];
@@ -223,6 +249,8 @@ export default function App() {
         setDispensas([]);
         setSupervisores([]);
         setQuadroVagas({ ...DEFAULT_QUADRO_VAGAS });
+        setTabLastUpdates({});
+        setCollectionMetaDates({});
         setMetrics(calculateDashboardMetrics([]));
       }
     });
@@ -240,6 +268,7 @@ export default function App() {
     let unsubDispensas: (() => void) | undefined;
     let unsubSups: (() => void) | undefined;
     let unsubQuadroVagas: (() => void) | undefined;
+    let unsubTabMeta: (() => void) | undefined;
 
     const initCloud = async () => {
       try {
@@ -269,31 +298,50 @@ export default function App() {
 
         if (cancelled) return;
 
-        unsubEfetivo = subscribeEfetivo((items) => {
-          setEfetivo(items);
-          setMetrics(calculateDashboardMetrics(items));
-          saveEfetivo(items);
-          setCloudReady(true);
-        });
+        unsubEfetivo = subscribeEfetivo(
+          (items) => {
+            setEfetivo(items);
+            setMetrics(calculateDashboardMetrics(items));
+            saveEfetivo(items);
+            setCloudReady(true);
+          },
+          (latestDt) => setCollectionMetaDates((prev) => ({ ...prev, efetivo: latestDt }))
+        );
 
-        unsubFerias = subscribeFerias((items) => {
-          setFerias(items);
-          savePrevisaoFerias(items);
-        });
+        unsubFerias = subscribeFerias(
+          (items) => {
+            setFerias(items);
+            savePrevisaoFerias(items);
+          },
+          (latestDt) => setCollectionMetaDates((prev) => ({ ...prev, ferias: latestDt }))
+        );
 
-        unsubDispensas = subscribeDispensas((items) => {
-          setDispensas(items);
-          saveDispensas(items);
-        });
+        unsubDispensas = subscribeDispensas(
+          (items) => {
+            setDispensas(items);
+            saveDispensas(items);
+          },
+          (latestDt) => setCollectionMetaDates((prev) => ({ ...prev, dispensas: latestDt }))
+        );
 
-        unsubSups = subscribeSupervisoresEOperacoes((supsRaw, opsRaw) => {
-          const merged = mergeSupervisoresAndOperacoes(supsRaw, opsRaw);
-          setSupervisores(merged);
-          saveSupervisores(merged);
-        });
+        unsubSups = subscribeSupervisoresEOperacoes(
+          (supsRaw, opsRaw) => {
+            const merged = mergeSupervisoresAndOperacoes(supsRaw, opsRaw);
+            setSupervisores(merged);
+            saveSupervisores(merged);
+          },
+          (latestDt) => setCollectionMetaDates((prev) => ({ ...prev, supervisores: latestDt }))
+        );
 
-        unsubQuadroVagas = subscribeQuadroVagas((vagas) => {
-          setQuadroVagas(vagas);
+        unsubQuadroVagas = subscribeQuadroVagas(
+          (vagas) => {
+            setQuadroVagas(vagas);
+          },
+          (latestDt) => setCollectionMetaDates((prev) => ({ ...prev, classificacoes: latestDt }))
+        );
+
+        unsubTabMeta = subscribeTabLastUpdates((updates) => {
+          setTabLastUpdates(updates);
         });
       } catch (err: any) {
         console.error('Erro ao conectar Firestore:', err);
@@ -316,6 +364,7 @@ export default function App() {
       unsubDispensas?.();
       unsubSups?.();
       unsubQuadroVagas?.();
+      unsubTabMeta?.();
     };
   }, [authReady, user, isEmailVerified, emailVerifiedTick]);
 
@@ -590,6 +639,7 @@ export default function App() {
     if (!user) return;
     try {
       await fsUpdateMilitar(id, updates);
+      void touchTabLastUpdated('efetivo');
     } catch (err) {
       reportMutationError(err, 'Erro ao atualizar militar no Firebase.');
     }
@@ -626,6 +676,9 @@ export default function App() {
       const updates: Partial<EfetivoMilitar> = {
         classificacaoPosto: nextClassif,
         classificacaoFuncao: nextFuncao,
+        ...(militar.semClassificacaoVaga
+          ? { semClassificacaoVaga: false, semClassificacaoMotivo: undefined }
+          : {}),
       };
       await fsUpdateMilitar(militarId, updates);
 
@@ -638,6 +691,8 @@ export default function App() {
           await fsUpdateMilitar(previousHolder.id, { classificacaoFuncao: undefined });
         }
       }
+
+      void touchTabLastUpdated('classificacoes');
 
       if (nextClassif && nextFuncao) {
         showToast(
@@ -675,9 +730,62 @@ export default function App() {
     }
     try {
       await fsUpdateMilitar(militarId, updates);
+      void touchTabLastUpdated('classificacoes');
       showToast(`${militar.postoGraduacao} ${militar.nomeGuerra} definido como ${quadro}.`, 3000);
     } catch (err) {
       reportMutationError(err, 'Erro ao atualizar quadro do oficial no Firebase.');
+    }
+  };
+
+  const handleSetSemClassificacaoVaga = async (
+    militarId: string,
+    semVaga: boolean,
+    motivo?: string
+  ) => {
+    if (!user) return;
+    const militar = efetivo.find((m) => m.id === militarId);
+    if (!militar) return;
+    try {
+      if (semVaga) {
+        await fsUpdateMilitar(militarId, {
+          semClassificacaoVaga: true,
+          semClassificacaoMotivo: motivo?.trim() || 'Situação excepcional',
+          classificacaoFuncao: undefined,
+          classificacaoPosto: undefined,
+        });
+        void touchTabLastUpdated('classificacoes');
+        showToast(
+          `${militar.postoGraduacao} ${militar.nomeGuerra} movido para Situações Excepcionais (sem ocupar vaga).`
+        );
+      } else {
+        await fsUpdateMilitar(militarId, {
+          semClassificacaoVaga: false,
+          semClassificacaoMotivo: undefined,
+        });
+        void touchTabLastUpdated('classificacoes');
+        const autoKey = getClassificacaoAutomatica(militar.postoGraduacao, militar.quadroOficial);
+        showToast(
+          `${militar.postoGraduacao} ${militar.nomeGuerra} restaurado para o quadro de vagas (${autoKey}).`
+        );
+      }
+    } catch (err) {
+      reportMutationError(err, 'Erro ao atualizar situação excepcional no Firebase.');
+    }
+  };
+
+  const handleUpdateSemClassificacaoMotivo = async (
+    militarId: string,
+    motivo: string
+  ) => {
+    if (!user) return;
+    try {
+      await fsUpdateMilitar(militarId, {
+        semClassificacaoMotivo: motivo.trim(),
+      });
+      void touchTabLastUpdated('classificacoes');
+      showToast('Motivo da situação excepcional salvo.', 2500);
+    } catch (err) {
+      reportMutationError(err, 'Erro ao salvar motivo no Firebase.');
     }
   };
 
@@ -1530,6 +1638,7 @@ export default function App() {
                 dispensas={dispensas}
                 supervisores={supervisores}
                 quadroVagas={quadroVagas}
+                lastUpdatedAt={visaoGeralUpdatedAt}
                 onNavigateToExtras={() => setMainTab('extras')}
                 onNavigateToEfetivo={() => setMainTab('efetivo')}
                 onNavigateToFerias={() => {
@@ -1560,6 +1669,7 @@ export default function App() {
             >
               <GestaoEfetivo
                 efetivo={efetivo}
+                lastUpdatedAt={resolveTabDate('efetivo')}
                 onAddMilitar={handleAddMilitar}
                 onUpdateMilitar={handleUpdateMilitar}
                 onDeleteMilitar={handleDeleteMilitar}
@@ -1637,6 +1747,7 @@ export default function App() {
                 <GestaoFerias
                   ferias={ferias}
                   efetivo={efetivo}
+                  lastUpdatedAt={resolveTabDate('ferias')}
                   onAddFerias={handleAddFerias}
                   onUpdateFerias={handleUpdateFerias}
                   onDeleteFerias={handleDeleteFerias}
@@ -1646,6 +1757,7 @@ export default function App() {
                 <GestaoDispensas
                   dispensas={dispensas}
                   efetivo={efetivo}
+                  lastUpdatedAt={resolveTabDate('dispensas')}
                   onAddDispensa={handleAddDispensa}
                   onUpdateDispensa={handleUpdateDispensa}
                   onDeleteDispensa={handleDeleteDispensa}
@@ -1662,7 +1774,10 @@ export default function App() {
               exit={{ opacity: 0, y: -6 }}
               transition={{ duration: 0.15 }}
             >
-              <GestaoServicosExtras firebaseUserId={cloudReady ? user.uid : undefined} />
+              <GestaoServicosExtras
+                firebaseUserId={cloudReady ? user.uid : undefined}
+                lastUpdatedAt={resolveTabDate('extras')}
+              />
             </motion.div>
           )}
 
@@ -1677,6 +1792,7 @@ export default function App() {
               <GestaoSupervisores
                 supervisores={supervisores}
                 efetivo={efetivo}
+                lastUpdatedAt={resolveTabDate('supervisores')}
                 onAddOficial={handleAddSupervisor}
                 onUpdateOficial={handleUpdateSupervisor}
                 onDeleteOficial={handleDeleteSupervisor}
@@ -1698,9 +1814,12 @@ export default function App() {
               <GestaoClassificacoes
                 efetivo={efetivo}
                 quadroVagas={quadroVagas}
+                lastUpdatedAt={resolveTabDate('classificacoes')}
                 onSaveQuadroVagas={handleSaveQuadroVagas}
                 onReclassificarMilitar={handleReclassificarMilitar}
                 onUpdateQuadroOficial={handleUpdateQuadroOficial}
+                onSetSemClassificacaoVaga={handleSetSemClassificacaoVaga}
+                onUpdateSemClassificacaoMotivo={handleUpdateSemClassificacaoMotivo}
                 onOpenAddMilitar={() => {
                   setMainTab('efetivo');
                   setIsAddModalOpen(true);

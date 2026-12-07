@@ -14,7 +14,7 @@ import {
   limit,
   Unsubscribe,
 } from 'firebase/firestore';
-import { db, handleFirestoreError, OperationType, User } from '../firebase';
+import { db, auth, handleFirestoreError, OperationType, User } from '../firebase';
 import {
   ClassificacaoKey,
   DispensaMedicaLTS,
@@ -27,6 +27,8 @@ import {
   QuadroVagasClassificacao,
   SoldierService,
   SupervisorOficial,
+  TabLastUpdates,
+  TabUpdateKey,
 } from '../types';
 import { INITIAL_EFETIVO } from './efetivoDatabase';
 
@@ -201,6 +203,96 @@ async function commitInChunks(
   }
 }
 
+const SHARED_TAB_UPDATES_DOC_ID = 'SHARED-TAB-UPDATES';
+
+function toDateSafe(val: unknown): Date | null {
+  if (!val) return null;
+  if (val instanceof Date) return Number.isNaN(val.getTime()) ? null : val;
+  if (typeof (val as { toDate?: () => Date }).toDate === 'function') {
+    const dt = (val as { toDate: () => Date }).toDate();
+    return Number.isNaN(dt.getTime()) ? null : dt;
+  }
+  if (typeof val === 'string' || typeof val === 'number') {
+    const dt = new Date(val);
+    return Number.isNaN(dt.getTime()) ? null : dt;
+  }
+  return null;
+}
+
+function extractMaxUpdatedAt(
+  docs: Array<{ data: () => Record<string, unknown> }>
+): Date | null {
+  let latest: Date | null = null;
+  docs.forEach((d) => {
+    const raw = d.data();
+    const candidate = toDateSafe(raw?.updatedAt) || toDateSafe(raw?.createdAt);
+    if (candidate && (!latest || candidate.getTime() > latest.getTime())) {
+      latest = candidate;
+    }
+  });
+  return latest;
+}
+
+export function subscribeTabLastUpdates(
+  onData: (updates: TabLastUpdates) => void
+): Unsubscribe {
+  const path = `app_metadata/${SHARED_TAB_UPDATES_DOC_ID}`;
+  const ref = doc(db, 'app_metadata', SHARED_TAB_UPDATES_DOC_ID);
+  return onSnapshot(
+    ref,
+    (snap) => {
+      if (!snap.exists()) {
+        onData({
+          efetivo: null,
+          ferias: null,
+          dispensas: null,
+          extras: null,
+          supervisores: null,
+          classificacoes: null,
+        });
+        return;
+      }
+      const raw = snap.data() as Record<string, unknown>;
+      onData({
+        efetivo: toDateSafe(raw.efetivoAt),
+        ferias: toDateSafe(raw.feriasAt),
+        dispensas: toDateSafe(raw.dispensasAt),
+        extras: toDateSafe(raw.extrasAt),
+        supervisores: toDateSafe(raw.supervisoresAt),
+        classificacoes: toDateSafe(raw.classificacoesAt),
+      });
+    },
+    (error) => {
+      console.warn(`Aviso ao observar ${path}:`, error);
+    }
+  );
+}
+
+export async function touchTabLastUpdated(tabKey: TabUpdateKey): Promise<void> {
+  const uid = auth.currentUser?.uid;
+  if (!uid) return;
+  const fieldName = `${tabKey}At`;
+  const ref = doc(db, 'app_metadata', SHARED_TAB_UPDATES_DOC_ID);
+  try {
+    const existing = await getDoc(ref);
+    if (existing.exists()) {
+      await updateDoc(ref, {
+        [fieldName]: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(ref, {
+        ownerId: uid,
+        [fieldName]: serverTimestamp(),
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    console.warn(`Aviso ao registrar última atualização (${tabKey}):`, error);
+  }
+}
+
 // ============================================================================
 // User Profile Initialization
 // ============================================================================
@@ -274,6 +366,12 @@ function buildEfetivoPayload(
   }
   if (m.classificacaoFuncao?.trim()) {
     payload.classificacaoFuncao = clampStr(m.classificacaoFuncao, 120);
+  }
+  if (m.semClassificacaoVaga) {
+    payload.semClassificacaoVaga = true;
+  }
+  if (m.semClassificacaoMotivo?.trim()) {
+    payload.semClassificacaoMotivo = clampStr(m.semClassificacaoMotivo, 200);
   }
   if (m.localEscala?.trim()) payload.localEscala = clampStr(m.localEscala, 80);
   if (m.grupoEscala?.trim()) payload.grupoEscala = clampStr(m.grupoEscala, 40);
@@ -399,7 +497,8 @@ function buildSupervisorPayload(
 // Real-time Listeners (onSnapshot — Shared 4º BPM Workspace)
 // ============================================================================
 export function subscribeEfetivo(
-  onData: (items: EfetivoMilitar[]) => void
+  onData: (items: EfetivoMilitar[]) => void,
+  onMeta?: (latestUpdatedAt: Date | null) => void
 ): Unsubscribe {
   const path = 'efetivo';
   const q = query(collection(db, path), limit(2000));
@@ -424,6 +523,11 @@ export function subscribeEfetivo(
           classificacaoPosto:
             normalizedClassif && normalizedClassif !== autoKey ? normalizedClassif : undefined,
           classificacaoFuncao: raw.classificacaoFuncao || undefined,
+          semClassificacaoVaga: Boolean(raw.semClassificacaoVaga) || undefined,
+          semClassificacaoMotivo:
+            typeof raw.semClassificacaoMotivo === 'string' && raw.semClassificacaoMotivo.trim()
+              ? raw.semClassificacaoMotivo
+              : undefined,
           nomeGuerra: raw.nomeGuerra || '',
           nomeCompleto: raw.nomeCompleto || '',
           situacao: raw.situacao || 'Solo',
@@ -438,13 +542,15 @@ export function subscribeEfetivo(
         };
       });
       onData(items);
+      onMeta?.(extractMaxUpdatedAt(snapshot.docs));
     },
     (error) => handleFirestoreError(error, OperationType.LIST, path)
   );
 }
 
 export function subscribeFerias(
-  onData: (items: PrevisaoFerias[]) => void
+  onData: (items: PrevisaoFerias[]) => void,
+  onMeta?: (latestUpdatedAt: Date | null) => void
 ): Unsubscribe {
   const path = 'ferias';
   const q = query(collection(db, path), limit(2000));
@@ -471,13 +577,15 @@ export function subscribeFerias(
         };
       });
       onData(items);
+      onMeta?.(extractMaxUpdatedAt(snapshot.docs));
     },
     (error) => handleFirestoreError(error, OperationType.LIST, path)
   );
 }
 
 export function subscribeDispensas(
-  onData: (items: DispensaMedicaLTS[]) => void
+  onData: (items: DispensaMedicaLTS[]) => void,
+  onMeta?: (latestUpdatedAt: Date | null) => void
 ): Unsubscribe {
   const path = 'dispensas';
   const q = query(collection(db, path), limit(2000));
@@ -510,6 +618,7 @@ export function subscribeDispensas(
       });
       items.sort((a, b) => (b.criadoEm || '').localeCompare(a.criadoEm || ''));
       onData(items);
+      onMeta?.(extractMaxUpdatedAt(snapshot.docs));
     },
     (error) => handleFirestoreError(error, OperationType.LIST, path)
   );
@@ -519,10 +628,22 @@ export function subscribeSupervisoresEOperacoes(
   onData: (
     supervisoresRaw: Omit<SupervisorOficial, 'historicoOperacoes'>[],
     operacoesRaw: (OperacaoSupervisor & { supervisorId: string })[]
-  ) => void
+  ) => void,
+  onMeta?: (latestUpdatedAt: Date | null) => void
 ): Unsubscribe {
   let latestSups: Omit<SupervisorOficial, 'historicoOperacoes'>[] = [];
   let latestOps: (OperacaoSupervisor & { supervisorId: string })[] = [];
+  let latestSupDate: Date | null = null;
+  let latestOpDate: Date | null = null;
+
+  const emitMeta = () => {
+    if (!onMeta) return;
+    if (latestSupDate && latestOpDate) {
+      onMeta(latestSupDate.getTime() >= latestOpDate.getTime() ? latestSupDate : latestOpDate);
+    } else {
+      onMeta(latestSupDate || latestOpDate);
+    }
+  };
 
   const supQuery = query(collection(db, 'supervisores'), limit(1000));
   const opQuery = query(collection(db, 'supervisor_operacoes'), limit(2000));
@@ -546,7 +667,9 @@ export function subscribeSupervisoresEOperacoes(
           criadoEm: raw.criadoEm || new Date().toISOString(),
         };
       });
+      latestSupDate = extractMaxUpdatedAt(snap.docs);
       onData(latestSups, latestOps);
+      emitMeta();
     },
     (error) => handleFirestoreError(error, OperationType.LIST, 'supervisores')
   );
@@ -565,7 +688,9 @@ export function subscribeSupervisoresEOperacoes(
           criadoEm: raw.criadoEm || new Date().toISOString(),
         };
       });
+      latestOpDate = extractMaxUpdatedAt(snap.docs);
       onData(latestSups, latestOps);
+      emitMeta();
     },
     (error) => handleFirestoreError(error, OperationType.LIST, 'supervisor_operacoes')
   );
@@ -696,6 +821,7 @@ export async function fsAddMilitar(
   const path = `efetivo/${docId}`;
   try {
     await setDoc(doc(db, 'efetivo', docId), buildEfetivoPayload(ownerId, militar, true));
+    void touchTabLastUpdated('efetivo');
     return docId;
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, path);
@@ -729,6 +855,14 @@ export async function fsUpdateMilitar(
         ? clampStr(updates.classificacaoFuncao, 120)
         : deleteField();
     }
+    if ('semClassificacaoVaga' in updates) {
+      payload.semClassificacaoVaga = updates.semClassificacaoVaga ? true : deleteField();
+    }
+    if ('semClassificacaoMotivo' in updates) {
+      payload.semClassificacaoMotivo = updates.semClassificacaoMotivo?.trim()
+        ? clampStr(updates.semClassificacaoMotivo, 200)
+        : deleteField();
+    }
     if (updates.nomeGuerra !== undefined) payload.nomeGuerra = clampStr(updates.nomeGuerra, 80, 'MILITAR').toUpperCase();
     if (updates.nomeCompleto !== undefined) payload.nomeCompleto = clampStr(updates.nomeCompleto, 160, 'MILITAR').toUpperCase();
     if (updates.situacao !== undefined) payload.situacao = clampStr(updates.situacao, 80, 'Solo');
@@ -759,6 +893,7 @@ export async function fsDeleteMilitar(id: string): Promise<void> {
   const path = `efetivo/${id}`;
   try {
     await deleteDoc(doc(db, 'efetivo', id));
+    void touchTabLastUpdated('efetivo');
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }
@@ -795,6 +930,7 @@ export async function fsReplaceEfetivo(
     });
 
     await commitInChunks(ops);
+    void touchTabLastUpdated('efetivo');
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, 'efetivo');
   }
@@ -818,6 +954,7 @@ export async function fsUpsertEfetivoBatch(
     });
 
     await commitInChunks(ops);
+    void touchTabLastUpdated('efetivo');
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, 'efetivo');
   }
@@ -838,6 +975,7 @@ export async function fsAddFerias(
   const path = `ferias/${docId}`;
   try {
     await setDoc(doc(db, 'ferias', docId), buildFeriasPayload(ownerId, record, true));
+    void touchTabLastUpdated('ferias');
     return docId;
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, path);
@@ -876,6 +1014,7 @@ export async function fsUpdateFerias(
     if (updates.categoria !== undefined) payload.categoria = updates.categoria;
 
     await updateDoc(doc(db, 'ferias', id), payload);
+    void touchTabLastUpdated('ferias');
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
@@ -885,6 +1024,7 @@ export async function fsDeleteFerias(id: string): Promise<void> {
   const path = `ferias/${id}`;
   try {
     await deleteDoc(doc(db, 'ferias', id));
+    void touchTabLastUpdated('ferias');
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }
@@ -923,6 +1063,7 @@ export async function fsReplaceFerias(
     });
 
     await commitInChunks(ops);
+    void touchTabLastUpdated('ferias');
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, 'ferias');
   }
@@ -1217,6 +1358,7 @@ export async function fsAddDispensa(
       doc(db, 'dispensas', docId),
       buildDispensaPayload(ownerId, { ...record, criadoEm: new Date().toISOString() }, true)
     );
+    void touchTabLastUpdated('dispensas');
     return docId;
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, path);
@@ -1271,6 +1413,7 @@ export async function fsUpdateDispensa(
     }
 
     await updateDoc(doc(db, 'dispensas', id), payload);
+    void touchTabLastUpdated('dispensas');
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
@@ -1280,6 +1423,7 @@ export async function fsDeleteDispensa(id: string): Promise<void> {
   const path = `dispensas/${id}`;
   try {
     await deleteDoc(doc(db, 'dispensas', id));
+    void touchTabLastUpdated('dispensas');
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }
@@ -1319,6 +1463,7 @@ export async function fsAddSupervisor(
     }
 
     await batch.commit();
+    void touchTabLastUpdated('supervisores');
     return supId;
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, `supervisores/${supId}`);
@@ -1341,6 +1486,7 @@ export async function fsUpdateSupervisor(
     if (updates.ativoNaEscala !== undefined) payload.ativoNaEscala = Boolean(updates.ativoNaEscala);
 
     await updateDoc(doc(db, 'supervisores', id), payload);
+    void touchTabLastUpdated('supervisores');
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
@@ -1358,6 +1504,7 @@ export async function fsDeleteSupervisor(
       ),
     ];
     await commitInChunks(ops);
+    void touchTabLastUpdated('supervisores');
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, `supervisores/${id}`);
   }
@@ -1407,6 +1554,7 @@ export async function fsRegistrarOperacao(
 
     if (ops.length > 0) {
       await commitInChunks(ops);
+      void touchTabLastUpdated('supervisores');
     }
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, 'supervisor_operacoes');
@@ -1440,6 +1588,7 @@ export async function fsRemoverOperacao(
     }
 
     await batch.commit();
+    void touchTabLastUpdated('supervisores');
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, `supervisor_operacoes/${operacaoId}`);
   }
@@ -1469,6 +1618,7 @@ export async function fsSyncSupervisores(
 
     if (ops.length > 0) {
       await commitInChunks(ops);
+      void touchTabLastUpdated('supervisores');
     }
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, 'supervisores');
@@ -1515,7 +1665,8 @@ function normalizeExtrasSoldierKey(name: string): string {
 }
 
 export function subscribeExtrasRegistros(
-  onData: (items: SoldierService[]) => void
+  onData: (items: SoldierService[]) => void,
+  onMeta?: (latestUpdatedAt: Date | null) => void
 ): Unsubscribe {
   const path = 'extras_registros';
   const q = query(collection(db, path), limit(2000));
@@ -1608,6 +1759,7 @@ export function subscribeExtrasRegistros(
         }
       });
       onData(Array.from(byName.values()));
+      onMeta?.(extractMaxUpdatedAt(snapshot.docs));
     },
     (error) => handleFirestoreError(error, OperationType.LIST, path)
   );
@@ -1652,6 +1804,7 @@ export async function fsSyncExtrasRegistros(
 
     if (ops.length > 0) {
       await commitInChunks(ops);
+      void touchTabLastUpdated('extras');
     }
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, 'extras_registros');
@@ -1703,6 +1856,7 @@ export async function fsReplaceExtrasRegistros(
     if (ops.length > 0) {
       await commitInChunks(ops);
     }
+    void touchTabLastUpdated('extras');
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, 'extras_registros');
   }
@@ -1818,7 +1972,8 @@ function quadroDocToMap(raw: Record<string, unknown>): QuadroVagasClassificacao 
 const SHARED_QUADRO_DOC_ID = 'SHARED-QUADRO-VAGAS';
 
 export function subscribeQuadroVagas(
-  onData: (vagas: QuadroVagasClassificacao) => void
+  onData: (vagas: QuadroVagasClassificacao) => void,
+  onMeta?: (latestUpdatedAt: Date | null) => void
 ): Unsubscribe {
   const path = 'classificacao_quadros';
   const q = query(collection(db, path), limit(50));
@@ -1827,6 +1982,7 @@ export function subscribeQuadroVagas(
     (snap) => {
       if (snap.empty) {
         onData({ ...DEFAULT_QUADRO_VAGAS });
+        onMeta?.(null);
         return;
       }
       const canonical = snap.docs.find((d) => d.id === SHARED_QUADRO_DOC_ID);
@@ -1838,6 +1994,7 @@ export function subscribeQuadroVagas(
           return bTime - aTime;
         })[0];
       onData(quadroDocToMap(targetDoc.data() as Record<string, unknown>));
+      onMeta?.(extractMaxUpdatedAt(snap.docs));
     },
     (error) => handleFirestoreError(error, OperationType.LIST, path)
   );
@@ -1882,6 +2039,7 @@ export async function fsSaveQuadroVagas(
         createdAt: serverTimestamp(),
       });
     }
+    void touchTabLastUpdated('classificacoes');
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
   }

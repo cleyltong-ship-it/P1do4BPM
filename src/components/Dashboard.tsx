@@ -25,6 +25,7 @@ import {
   generateRelatorioGeralPdf,
   generateRelatorioResumidoPdf,
 } from '../services/pdfReportService';
+import { LastUpdatedBadge } from './LastUpdatedBadge';
 
 interface DashboardProps {
   metrics: DashboardMetrics;
@@ -33,6 +34,7 @@ interface DashboardProps {
   dispensas?: DispensaMedicaLTS[];
   supervisores?: SupervisorOficial[];
   quadroVagas?: QuadroVagasClassificacao;
+  lastUpdatedAt?: Date | null;
   onNavigateToExtras: () => void;
   onNavigateToEfetivo: () => void;
   onNavigateToFerias: () => void;
@@ -49,6 +51,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
   dispensas = [],
   supervisores = [],
   quadroVagas = DEFAULT_QUADRO_VAGAS,
+  lastUpdatedAt,
   onNavigateToEfetivo,
   onNavigateToFerias,
   onNavigateToDispensas,
@@ -256,6 +259,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
             <p className="text-xs text-slate-500 mt-0.5">
               Indicadores consolidados do efetivo, distribuição operacional, afastamentos e supervisores do batalhão.
             </p>
+            <LastUpdatedBadge timestamp={lastUpdatedAt} className="mt-2" />
           </div>
         </div>
 

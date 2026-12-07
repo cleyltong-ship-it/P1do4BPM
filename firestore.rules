@@ -80,6 +80,10 @@ service cloud.firestore {
       return key in data && data[key] is string && data[key].size() >= minLen && data[key].size() <= maxLen;
     }
 
+    function isOptionalTimestamp(data, key) {
+      return !(key in data) || data[key] is timestamp;
+    }
+
     // =========================================================================
     // Entity Validation Blueprints (verbatim bounds from firebase-blueprint.json)
     // =========================================================================
@@ -103,7 +107,8 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'ownerId', 'matricula', 'postoGraduacao', 'quadroOficial',
-          'classificacaoPosto', 'classificacaoFuncao', 'nomeGuerra', 'nomeCompleto', 'situacao',
+          'classificacaoPosto', 'classificacaoFuncao', 'semClassificacaoVaga', 'semClassificacaoMotivo',
+          'nomeGuerra', 'nomeCompleto', 'situacao',
           'localEscala', 'funcao', 'contato', 'dataAdmissao', 'escalaTipo',
           'grupoEscala', 'observacao', 'dataRetorno', 'createdAt', 'updatedAt'
         ])
@@ -113,6 +118,8 @@ service cloud.firestore {
         && (!('quadroOficial' in data) || (data.quadroOficial is string && data.quadroOficial in ['QOEM', 'QOE']))
         && (!('classificacaoPosto' in data) || isValidClassificacaoPosto(data.classificacaoPosto))
         && isOptionalBoundedString(data, 'classificacaoFuncao', 120)
+        && (!('semClassificacaoVaga' in data) || data.semClassificacaoVaga is bool)
+        && isOptionalBoundedString(data, 'semClassificacaoMotivo', 200)
         && isRequiredBoundedString(data, 'nomeGuerra', 1, 80)
         && isRequiredBoundedString(data, 'nomeCompleto', 1, 160)
         && isRequiredBoundedString(data, 'situacao', 1, 80)
@@ -288,6 +295,24 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidTabUpdateMetadata(data) {
+      return data.keys().hasAll(['ownerId', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'ownerId', 'efetivoAt', 'feriasAt', 'dispensasAt',
+          'extrasAt', 'supervisoresAt', 'classificacoesAt',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && isOptionalTimestamp(data, 'efetivoAt')
+        && isOptionalTimestamp(data, 'feriasAt')
+        && isOptionalTimestamp(data, 'dispensasAt')
+        && isOptionalTimestamp(data, 'extrasAt')
+        && isOptionalTimestamp(data, 'supervisoresAt')
+        && isOptionalTimestamp(data, 'classificacoesAt')
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     // =========================================================================
     // Collection Match Rules (Shared 4º BPM Workspace for Verified Members)
     // =========================================================================
@@ -331,7 +356,8 @@ service cloud.firestore {
         && (
           incoming().diff(existing()).affectedKeys().hasOnly([
             'matricula', 'postoGraduacao', 'quadroOficial', 'classificacaoPosto',
-            'classificacaoFuncao', 'nomeGuerra', 'nomeCompleto', 'situacao',
+            'classificacaoFuncao', 'semClassificacaoVaga', 'semClassificacaoMotivo',
+            'nomeGuerra', 'nomeCompleto', 'situacao',
             'localEscala', 'funcao', 'contato', 'dataAdmissao', 'escalaTipo',
             'grupoEscala', 'observacao', 'dataRetorno', 'updatedAt'
           ])
@@ -497,6 +523,31 @@ service cloud.firestore {
           'vagasCb', 'vagasSd', 'updatedAt'
         ]);
       allow delete: if isValidId(quadroId) && isMember();
+    }
+
+    // Metadados Compartilhados de Última Atualização por Aba
+    match /app_metadata/{docId} {
+      allow get: if isValidId(docId) && isMember();
+      allow list: if isMember();
+      allow create: if isMember()
+        && isValidId(docId)
+        && docId == 'SHARED-TAB-UPDATES'
+        && isValidTabUpdateMetadata(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isMember()
+        && isValidId(docId)
+        && docId == 'SHARED-TAB-UPDATES'
+        && isValidTabUpdateMetadata(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'efetivoAt', 'feriasAt', 'dispensasAt',
+          'extrasAt', 'supervisoresAt', 'classificacoesAt', 'updatedAt'
+        ]);
+      allow delete: if false;
     }
   }
 }

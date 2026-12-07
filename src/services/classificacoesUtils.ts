@@ -342,6 +342,19 @@ export function allocateMilitaresIntoSlots(
   return { namedSlots, unslottedMilitares, assignedSlotByMilitarId };
 }
 
+export function getMilitaresSemClassificacaoVaga(
+  efetivo: EfetivoMilitar[]
+): EfetivoMilitar[] {
+  return efetivo
+    .filter((m) => Boolean(m.semClassificacaoVaga))
+    .sort((a, b) =>
+      (a.nomeGuerra || a.nomeCompleto).localeCompare(
+        b.nomeGuerra || b.nomeCompleto,
+        'pt-BR'
+      )
+    );
+}
+
 export function buildClassificacoesTopics(
   efetivo: EfetivoMilitar[],
   quadroVagas: QuadroVagasClassificacao
@@ -368,6 +381,7 @@ export function buildClassificacoesTopics(
   };
 
   efetivo.forEach((militar) => {
+    if (militar.semClassificacaoVaga) return;
     const effectiveKey = getMilitarEffectiveKey(militar);
     if (grouped[effectiveKey]) {
       grouped[effectiveKey].push(militar);

@@ -52,6 +52,7 @@ import {
 import { uploadFileToFirebaseStorage } from '../services/firebaseStorageService';
 import { generateRelatorioExtrasPdf } from '../services/pdfReportService';
 import { AtribuirExtraFuturoModal } from './AtribuirExtraFuturoModal';
+import { LastUpdatedBadge } from './LastUpdatedBadge';
 
 const cleanName = (name: string): string => {
   return name
@@ -65,13 +66,16 @@ const cleanName = (name: string): string => {
 interface GestaoServicosExtrasProps {
   initialData?: SoldierService[];
   firebaseUserId?: string;
+  lastUpdatedAt?: Date | null;
 }
 
 export const GestaoServicosExtras: React.FC<GestaoServicosExtrasProps> = ({
   initialData = [],
   firebaseUserId,
+  lastUpdatedAt,
 }) => {
   const [data, setData] = useState<SoldierService[]>(initialData);
+  const [cloudUpdatedAt, setCloudUpdatedAt] = useState<Date | null>(null);
   const [importMeta, setImportMeta] = useState<ExtrasImportMeta | null>(() => loadLastImportMeta());
   const [importYear, setImportYear] = useState<number>(new Date().getFullYear());
   const [isImportingExcel, setIsImportingExcel] = useState(false);
@@ -117,16 +121,26 @@ export const GestaoServicosExtras: React.FC<GestaoServicosExtrasProps> = ({
   // Sincronização em tempo real com Firestore (extras_registros compartilhados)
   useEffect(() => {
     if (!firebaseUserId) return;
-    const unsub = subscribeExtrasRegistros((cloudItems) => {
-      setData(cloudItems);
-      if (cloudItems.length > 0) {
-        saveLocalExtrasData(cloudItems);
-      } else {
-        clearLocalExtrasData();
-      }
-    });
+    const unsub = subscribeExtrasRegistros(
+      (cloudItems) => {
+        setData(cloudItems);
+        if (cloudItems.length > 0) {
+          saveLocalExtrasData(cloudItems);
+        } else {
+          clearLocalExtrasData();
+        }
+      },
+      (latestDt) => setCloudUpdatedAt(latestDt)
+    );
     return () => unsub();
   }, [firebaseUserId]);
+
+  const effectiveLastUpdatedAt =
+    lastUpdatedAt && cloudUpdatedAt
+      ? lastUpdatedAt.getTime() >= cloudUpdatedAt.getTime()
+        ? lastUpdatedAt
+        : cloudUpdatedAt
+      : lastUpdatedAt || cloudUpdatedAt || null;
 
   const showToast = (message: string, type: 'success' | 'warning' | 'error' = 'success') => {
     setToastNotification({ message, type });
@@ -982,6 +996,7 @@ export const GestaoServicosExtras: React.FC<GestaoServicosExtrasProps> = ({
                 </span>
               </p>
             )}
+            <LastUpdatedBadge timestamp={effectiveLastUpdatedAt} className="mt-2" />
           </div>
         </div>
 

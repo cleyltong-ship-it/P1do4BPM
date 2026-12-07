@@ -45,6 +45,7 @@ import { PrevisaoFerias, MesAno, EfetivoMilitar, PostoGraduacao, CategoriaEscala
 import { MESES_DO_ANO, DEFAULT_FERIAS_YEAR } from '../services/feriasFileParser';
 import { generateRelatorioFeriasPdf } from '../services/pdfReportService';
 import { ImportFeriasModal } from './ImportFeriasModal';
+import { LastUpdatedBadge } from './LastUpdatedBadge';
 
 export type CategoriaDesconto = 'Administrativo' | 'P2' | 'Oficiais' | 'À Disposição';
 
@@ -157,6 +158,7 @@ export function isDescontadoOperacional(cat: CategoriaEscalaFerias): boolean {
 interface GestaoFeriasProps {
   ferias: PrevisaoFerias[];
   efetivo: EfetivoMilitar[];
+  lastUpdatedAt?: Date | null;
   onAddFerias: (record: Omit<PrevisaoFerias, 'id'>) => void;
   onUpdateFerias: (id: string, updates: Partial<PrevisaoFerias>) => void;
   onDeleteFerias: (id: string) => void;
@@ -167,6 +169,7 @@ interface GestaoFeriasProps {
 export const GestaoFerias: React.FC<GestaoFeriasProps> = ({
   ferias,
   efetivo,
+  lastUpdatedAt,
   onAddFerias,
   onUpdateFerias,
   onDeleteFerias,
@@ -670,6 +673,7 @@ export const GestaoFerias: React.FC<GestaoFeriasProps> = ({
             <p className="text-xs text-slate-500 mt-0.5">
               Mapeamento anual de férias regulamentares com cálculo automático de impacto operacional nas viaturas.
             </p>
+            <LastUpdatedBadge timestamp={lastUpdatedAt} className="mt-2" />
           </div>
         </div>
 

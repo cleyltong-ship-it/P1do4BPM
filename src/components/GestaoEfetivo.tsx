@@ -28,9 +28,11 @@ import {
 } from '../services/firestoreSyncService';
 import { generateRelatorioEfetivoPdf } from '../services/pdfReportService';
 import { calculateDashboardMetrics } from '../services/efetivoDatabase';
+import { LastUpdatedBadge } from './LastUpdatedBadge';
 
 interface GestaoEfetivoProps {
   efetivo: EfetivoMilitar[];
+  lastUpdatedAt?: Date | null;
   onAddMilitar: (m: Omit<EfetivoMilitar, 'id'>) => void;
   onUpdateMilitar: (id: string, updates: Partial<EfetivoMilitar>) => void;
   onDeleteMilitar: (id: string) => void;
@@ -82,6 +84,7 @@ export const COMMON_POSTS_LIST: string[] = [
 
 export const GestaoEfetivo: React.FC<GestaoEfetivoProps> = ({
   efetivo,
+  lastUpdatedAt,
   onAddMilitar,
   onUpdateMilitar,
   onDeleteMilitar,
@@ -333,6 +336,7 @@ export const GestaoEfetivo: React.FC<GestaoEfetivoProps> = ({
               <p className="text-xs text-slate-500 mt-0.5">
                 Gestão completa do quadro de militares do 4º BPM — Cadastro, funções, situações operacionais e contatos.
               </p>
+              <LastUpdatedBadge timestamp={lastUpdatedAt} className="mt-2" />
             </div>
           </div>
         </div>

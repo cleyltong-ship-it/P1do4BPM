@@ -21,6 +21,7 @@ import {
   User,
   Phone,
   Clock,
+  UserMinus,
 } from 'lucide-react';
 import {
   ClassificacaoKey,
@@ -37,10 +38,12 @@ import {
   normalizeClassificacaoKey,
 } from '../services/firestoreSyncService';
 import { generateRelatorioClassificacoesPdf } from '../services/pdfReportService';
+import { LastUpdatedBadge } from './LastUpdatedBadge';
 
 interface GestaoClassificacoesProps {
   efetivo: EfetivoMilitar[];
   quadroVagas: QuadroVagasClassificacao;
+  lastUpdatedAt?: Date | null;
   onSaveQuadroVagas: (vagas: QuadroVagasClassificacao) => Promise<void> | void;
   onReclassificarMilitar: (
     militarId: string,
@@ -48,6 +51,15 @@ interface GestaoClassificacoesProps {
     targetFuncao?: string | null
   ) => Promise<void> | void;
   onUpdateQuadroOficial: (militarId: string, quadro: QuadroOficial) => Promise<void> | void;
+  onSetSemClassificacaoVaga: (
+    militarId: string,
+    semVaga: boolean,
+    motivo?: string
+  ) => Promise<void> | void;
+  onUpdateSemClassificacaoMotivo: (
+    militarId: string,
+    motivo: string
+  ) => Promise<void> | void;
   onOpenAddMilitar?: () => void;
 }
 
@@ -243,7 +255,21 @@ const DISPLAY_TAG_MAP = new Map<ClassificacaoKey, string>(
   CLASSIFICACAO_CATALOG.map((c) => [c.key, c.displayTag])
 );
 
-type FilterTab = 'todos' | 'qoem' | 'qoe' | 'pracas' | 'reclassificados' | 'restantes';
+type FilterTab =
+  | 'todos'
+  | 'qoem'
+  | 'qoe'
+  | 'pracas'
+  | 'reclassificados'
+  | 'restantes'
+  | 'sem_vaga';
+
+const MOTIVOS_EXCEPCIONAIS_PRESETS: string[] = [
+  'LTS',
+  'Afastamento por decisão judicial',
+  'Recém movimentado (aguardando publicação)',
+  'Licença / Afastamento temporário',
+];
 
 interface OfficerFunctionSlot {
   index: number;
@@ -252,9 +278,162 @@ interface OfficerFunctionSlot {
 }
 
 interface DropTarget {
-  key: ClassificacaoKey;
+  key?: ClassificacaoKey;
   funcao?: string;
+  semVaga?: boolean;
 }
+
+interface ExceptionalMilitarRowProps {
+  militar: EfetivoMilitar;
+  autoTag: string;
+  isDragging: boolean;
+  onDragStart: (e: React.DragEvent, m: EfetivoMilitar) => void;
+  onDragEnd: () => void;
+  onTouchStart: (e: React.TouchEvent, m: EfetivoMilitar) => void;
+  onOpenDetails: (m: EfetivoMilitar) => void;
+  onSaveMotivo: (militarId: string, motivo: string) => Promise<void> | void;
+  onRestoreToVaga: (militarId: string) => Promise<void> | void;
+}
+
+const ExceptionalMilitarRow: React.FC<ExceptionalMilitarRowProps> = ({
+  militar,
+  autoTag,
+  isDragging,
+  onDragStart,
+  onDragEnd,
+  onTouchStart,
+  onOpenDetails,
+  onSaveMotivo,
+  onRestoreToVaga,
+}) => {
+  const savedMotivo = militar.semClassificacaoMotivo || '';
+  const [draftMotivo, setDraftMotivo] = useState(savedMotivo);
+  const [isSaving, setIsSaving] = useState(false);
+
+  useEffect(() => {
+    setDraftMotivo(savedMotivo);
+  }, [savedMotivo]);
+
+  const isDirty = draftMotivo.trim() !== savedMotivo.trim();
+
+  const commitMotivo = async () => {
+    if (!isDirty) return;
+    setIsSaving(true);
+    try {
+      await onSaveMotivo(militar.id, draftMotivo.trim());
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  return (
+    <div
+      className={`rounded-xl border px-2.5 py-2 sm:px-3.5 sm:py-2.5 transition-all ${
+        isDragging
+          ? 'opacity-45 bg-blue-50 border-blue-300'
+          : 'bg-amber-50/55 border-amber-200/90 border-l-4 border-l-amber-500'
+      }`}
+    >
+      <div className="grid grid-cols-1 md:grid-cols-[minmax(0,1fr)_1px_minmax(0,1.25fr)] items-center gap-2 sm:gap-3">
+        {/* Coluna Esquerda — Militar (clicável e arrastável para voltar a uma vaga) */}
+        <div
+          role="button"
+          tabIndex={0}
+          draggable
+          onDragStart={(e) => onDragStart(e, militar)}
+          onDragEnd={onDragEnd}
+          onTouchStart={(e) => onTouchStart(e, militar)}
+          onClick={() => onOpenDetails(militar)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault();
+              onOpenDetails(militar);
+            }
+          }}
+          title="Clique para detalhes ou arraste para classificar em uma vaga"
+          className="flex items-center justify-between gap-2 min-w-0 cursor-pointer select-none group"
+        >
+          <div className="flex items-start gap-2 min-w-0">
+            <GripVertical
+              size={14}
+              className="mt-0.5 text-amber-700/60 group-hover:text-amber-900 shrink-0"
+            />
+            <div className="min-w-0">
+              <p className="text-xs sm:text-[13px] font-bold text-[#0F2447] leading-snug truncate">
+                {militar.postoGraduacao} {militar.nomeGuerra}
+              </p>
+              <div className="mt-1 flex items-center gap-1.5 flex-wrap">
+                <span className="inline-block px-1.5 py-0.5 rounded-md font-mono text-[10px] tabular-nums bg-white text-slate-600 border border-amber-200/80">
+                  Mat. {militar.matricula}
+                </span>
+                <span className="inline-block px-1.5 py-0.5 rounded-md text-[10px] font-bold bg-white text-[#0F2447] border border-slate-200">
+                  {autoTag}
+                </span>
+                {militar.situacao && (
+                  <span className="inline-block px-1.5 py-0.5 rounded-md text-[10px] font-semibold bg-amber-100/80 text-amber-950 border border-amber-300/70">
+                    {militar.situacao}
+                  </span>
+                )}
+              </div>
+            </div>
+          </div>
+
+          <ChevronRight
+            size={15}
+            className="text-slate-400 group-hover:text-[#0F2447] shrink-0"
+          />
+        </div>
+
+        {/* Linha divisória vertical discreta (desktop) */}
+        <div className="hidden md:block w-px self-stretch bg-amber-200/90 my-0.5" />
+
+        {/* Coluna Direita — Motivo editável ao lado */}
+        <div
+          className="flex items-center gap-1.5 min-w-0"
+          onClick={(e) => e.stopPropagation()}
+          onTouchStart={(e) => e.stopPropagation()}
+        >
+          <input
+            type="text"
+            value={draftMotivo}
+            maxLength={200}
+            onChange={(e) => setDraftMotivo(e.target.value)}
+            onBlur={commitMotivo}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault();
+                commitMotivo();
+              }
+            }}
+            placeholder="Motivo (ex: LTS, Decisão Judicial, Recém movimentado...)"
+            className="flex-1 min-w-0 h-8 px-2.5 bg-white border border-amber-300/90 rounded-lg text-xs text-slate-800 placeholder:text-slate-400 focus:outline-hidden focus:ring-2 focus:ring-[#0F2447]/20"
+          />
+          {isDirty && (
+            <button
+              type="button"
+              disabled={isSaving}
+              onClick={commitMotivo}
+              title="Salvar motivo"
+              className="h-8 px-2.5 rounded-lg bg-[#0F2447] hover:bg-[#173363] text-white text-[11px] font-semibold flex items-center gap-1 shrink-0 cursor-pointer"
+            >
+              <Check size={12} />
+              <span className="hidden sm:inline">{isSaving ? '...' : 'Salvar'}</span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => onRestoreToVaga(militar.id)}
+            title="Retornar militar para o quadro de vagas"
+            className="h-8 px-2 rounded-lg bg-white hover:bg-slate-100 border border-slate-200 text-slate-600 hover:text-[#0F2447] text-[11px] font-semibold flex items-center gap-1 shrink-0 cursor-pointer"
+          >
+            <RotateCcw size={12} />
+            <span className="hidden sm:inline">Vaga</span>
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};
 
 const getSituacaoBadgeClass = (situacao: string) => {
   const s = (situacao || '').toLowerCase();
@@ -400,14 +579,18 @@ function allocateMilitaresIntoSlots(
 export const GestaoClassificacoes: React.FC<GestaoClassificacoesProps> = ({
   efetivo,
   quadroVagas,
+  lastUpdatedAt,
   onSaveQuadroVagas,
   onReclassificarMilitar,
   onUpdateQuadroOficial,
+  onSetSemClassificacaoVaga,
+  onUpdateSemClassificacaoMotivo,
   onOpenAddMilitar,
 }) => {
   const [searchTerm, setSearchTerm] = useState('');
   const [activeFilter, setActiveFilter] = useState<FilterTab>('todos');
   const [collapsedTopics, setCollapsedTopics] = useState<Record<string, boolean>>({});
+  const [isSemVagaCollapsed, setIsSemVagaCollapsed] = useState(false);
 
   // Estado de Drag & Drop (Desktop HTML5 + Touch Mobile Long-Press)
   const [draggingMilitarId, setDraggingMilitarId] = useState<string | null>(null);
@@ -420,8 +603,9 @@ export const GestaoClassificacoes: React.FC<GestaoClassificacoesProps> = ({
   const dragOverTargetRef = useRef<DropTarget | null>(null);
   const didTouchDragRef = useRef(false);
 
-  // Modais de detalhes da classificação / preenchimento de vaga / edição de quadro
+  // Modais de detalhes da classificação / preenchimento de vaga / edição de quadro / situações excepcionais
   const [selectedMilitarId, setSelectedMilitarId] = useState<string | null>(null);
+  const [detailMotivoDraft, setDetailMotivoDraft] = useState('');
   const [openSlotTarget, setOpenSlotTarget] = useState<{
     topicKey: ClassificacaoKey;
     displayTag: string;
@@ -429,6 +613,10 @@ export const GestaoClassificacoes: React.FC<GestaoClassificacoesProps> = ({
     vagaLabel: string;
   } | null>(null);
   const [openSlotSearch, setOpenSlotSearch] = useState('');
+  const [isAddSemVagaModalOpen, setIsAddSemVagaModalOpen] = useState(false);
+  const [addSemVagaSearch, setAddSemVagaSearch] = useState('');
+  const [addSemVagaMotivo, setAddSemVagaMotivo] = useState('');
+  const [addSemVagaSelectedId, setAddSemVagaSelectedId] = useState<string | null>(null);
   const [isQuadroModalOpen, setIsQuadroModalOpen] = useState(false);
   const [draftQuadro, setDraftQuadro] = useState<QuadroVagasClassificacao>(quadroVagas);
   const [savingQuadro, setSavingQuadro] = useState(false);
@@ -445,9 +633,35 @@ export const GestaoClassificacoes: React.FC<GestaoClassificacoesProps> = ({
     return normalized || getAutoKey(militar);
   };
 
+  const inferDefaultMotivo = (militar: EfetivoMilitar): string => {
+    const sit = (militar.situacao || '').toLowerCase();
+    if (sit.includes('lts')) return 'LTS';
+    if (sit.includes('dispensa')) return 'Dispensa médica / afastamento';
+    return 'Aguardando classificação / situação excepcional';
+  };
+
   const draggingMilitar = useMemo(
     () => efetivo.find((m) => m.id === draggingMilitarId) || null,
     [efetivo, draggingMilitarId]
+  );
+
+  // Separação entre militares que ocupam vaga no quadro e os em situações excepcionais (sem vaga)
+  const militaresComVaga = useMemo(
+    () => efetivo.filter((m) => !m.semClassificacaoVaga),
+    [efetivo]
+  );
+
+  const militaresSemVaga = useMemo(
+    () =>
+      efetivo
+        .filter((m) => Boolean(m.semClassificacaoVaga))
+        .sort((a, b) =>
+          (a.nomeGuerra || a.nomeCompleto).localeCompare(
+            b.nomeGuerra || b.nomeCompleto,
+            'pt-BR'
+          )
+        ),
+    [efetivo]
   );
 
   // Agrupamento nos 18 tópicos (Oficiais QOEM, Oficiais QOE e Praças QPC) + vagas nomeadas dos oficiais
@@ -473,7 +687,7 @@ export const GestaoClassificacoes: React.FC<GestaoClassificacoesProps> = ({
       Sd: [],
     };
 
-    efetivo.forEach((militar) => {
+    militaresComVaga.forEach((militar) => {
       const effectiveKey = getEffectiveKey(militar);
       if (grouped[effectiveKey]) {
         grouped[effectiveKey].push(militar);
@@ -517,7 +731,7 @@ export const GestaoClassificacoes: React.FC<GestaoClassificacoesProps> = ({
         reclassificadosNaVaga,
       };
     });
-  }, [efetivo, quadroVagas]);
+  }, [militaresComVaga, quadroVagas]);
 
   // Exibe apenas postos/graduações com vagas previstas > 0 (ou que possuam algum militar alocado)
   const activeClassificacoes = useMemo(
@@ -541,6 +755,7 @@ export const GestaoClassificacoes: React.FC<GestaoClassificacoesProps> = ({
     targetFuncao?: string
   ): boolean => {
     if (!militar) return false;
+    if (militar.semClassificacaoVaga) return true;
     const effectiveKey = getEffectiveKey(militar);
     if (effectiveKey !== targetKey) return true;
     if (targetFuncao) {
@@ -571,7 +786,11 @@ export const GestaoClassificacoes: React.FC<GestaoClassificacoesProps> = ({
     const currentSlot = militar.classificacaoFuncao || slotMapByMilitarId.get(militar.id);
     const resolvedFuncao = resolveDefaultSlotFuncao(targetKey, explicitFuncao);
 
-    if (effectiveKey === targetKey && resolvedFuncao === currentSlot) {
+    if (
+      !militar.semClassificacaoVaga &&
+      effectiveKey === targetKey &&
+      resolvedFuncao === currentSlot
+    ) {
       return;
     }
 
@@ -612,19 +831,25 @@ export const GestaoClassificacoes: React.FC<GestaoClassificacoesProps> = ({
       setTouchPos({ x: touch.clientX, y: touch.clientY });
 
       const el = document.elementFromPoint(touch.clientX, touch.clientY);
-      const dropContainer = el?.closest('[data-classificacao-key]') as HTMLElement | null;
-      const foundKey = (dropContainer?.dataset.classificacaoKey as ClassificacaoKey) || null;
-      const foundFuncao = dropContainer?.dataset.classificacaoFuncao || undefined;
       const activeMilitar = efetivo.find((m) => m.id === touchDragIdRef.current) || null;
+      const semVagaContainer = el?.closest('[data-sem-vaga-drop="true"]') as HTMLElement | null;
 
-      const validTarget =
-        foundKey && canDropOnTarget(activeMilitar, foundKey, foundFuncao)
-          ? { key: foundKey, funcao: foundFuncao }
-          : null;
+      let validTarget: DropTarget | null = null;
+      if (semVagaContainer && activeMilitar && !activeMilitar.semClassificacaoVaga) {
+        validTarget = { semVaga: true };
+      } else {
+        const dropContainer = el?.closest('[data-classificacao-key]') as HTMLElement | null;
+        const foundKey = (dropContainer?.dataset.classificacaoKey as ClassificacaoKey) || null;
+        const foundFuncao = dropContainer?.dataset.classificacaoFuncao || undefined;
+        if (foundKey && canDropOnTarget(activeMilitar, foundKey, foundFuncao)) {
+          validTarget = { key: foundKey, funcao: foundFuncao };
+        }
+      }
 
       if (
         dragOverTargetRef.current?.key !== validTarget?.key ||
-        dragOverTargetRef.current?.funcao !== validTarget?.funcao
+        dragOverTargetRef.current?.funcao !== validTarget?.funcao ||
+        Boolean(dragOverTargetRef.current?.semVaga) !== Boolean(validTarget?.semVaga)
       ) {
         dragOverTargetRef.current = validTarget;
         setDragOverTarget(validTarget);
@@ -641,8 +866,16 @@ export const GestaoClassificacoes: React.FC<GestaoClassificacoesProps> = ({
       if (touchDragIdRef.current) {
         const activeMilitar = efetivo.find((m) => m.id === touchDragIdRef.current) || null;
         const target = dragOverTargetRef.current;
-        if (activeMilitar && target && canDropOnTarget(activeMilitar, target.key, target.funcao)) {
-          commitReclassificacao(activeMilitar, target.key, target.funcao);
+        if (activeMilitar && target) {
+          if (target.semVaga && !activeMilitar.semClassificacaoVaga) {
+            onSetSemClassificacaoVaga(
+              activeMilitar.id,
+              true,
+              activeMilitar.semClassificacaoMotivo || inferDefaultMotivo(activeMilitar)
+            );
+          } else if (target.key && canDropOnTarget(activeMilitar, target.key, target.funcao)) {
+            commitReclassificacao(activeMilitar, target.key, target.funcao);
+          }
         }
       }
 
@@ -719,10 +952,34 @@ export const GestaoClassificacoes: React.FC<GestaoClassificacoesProps> = ({
     return map;
   }, [classificacoes]);
 
-  const selectedDetail = useMemo(
-    () => (selectedMilitarId ? liveMilitarDetailMap.get(selectedMilitarId) || null : null),
-    [selectedMilitarId, liveMilitarDetailMap]
-  );
+  const selectedDetail = useMemo(() => {
+    if (!selectedMilitarId) return null;
+    const fromSlot = liveMilitarDetailMap.get(selectedMilitarId);
+    if (fromSlot) return { ...fromSlot, isSemVaga: false as const };
+
+    const semVagaMilitar = militaresSemVaga.find((m) => m.id === selectedMilitarId);
+    if (semVagaMilitar) {
+      const autoKey = getAutoKey(semVagaMilitar);
+      const fallbackTopic =
+        classificacoes.find((c) => c.key === autoKey) || classificacoes[classificacoes.length - 1];
+      return {
+        militar: semVagaMilitar,
+        topic: fallbackTopic,
+        vagaLabel: 'Sem Vaga',
+        slotFuncao: undefined,
+        isSemVaga: true as const,
+      };
+    }
+    return null;
+  }, [selectedMilitarId, liveMilitarDetailMap, militaresSemVaga, classificacoes]);
+
+  useEffect(() => {
+    if (selectedDetail) {
+      setDetailMotivoDraft(selectedDetail.militar.semClassificacaoMotivo || '');
+    } else {
+      setDetailMotivoDraft('');
+    }
+  }, [selectedDetail?.militar.id, selectedDetail?.militar.semClassificacaoMotivo]);
 
   const openSlotCandidates = useMemo(() => {
     if (!openSlotTarget) return [];
@@ -739,8 +996,8 @@ export const GestaoClassificacoes: React.FC<GestaoClassificacoesProps> = ({
         );
       })
       .sort((a, b) => {
-        const aSameKey = getEffectiveKey(a) === openSlotTarget.topicKey ? 0 : 1;
-        const bSameKey = getEffectiveKey(b) === openSlotTarget.topicKey ? 0 : 1;
+        const aSameKey = !a.semClassificacaoVaga && getEffectiveKey(a) === openSlotTarget.topicKey ? 0 : 1;
+        const bSameKey = !b.semClassificacaoVaga && getEffectiveKey(b) === openSlotTarget.topicKey ? 0 : 1;
         if (aSameKey !== bSameKey) return aSameKey - bSameKey;
         return (a.nomeGuerra || a.nomeCompleto).localeCompare(
           b.nomeGuerra || b.nomeCompleto,
@@ -748,6 +1005,42 @@ export const GestaoClassificacoes: React.FC<GestaoClassificacoesProps> = ({
         );
       });
   }, [efetivo, openSlotTarget, openSlotSearch]);
+
+  const addSemVagaCandidates = useMemo(() => {
+    if (!isAddSemVagaModalOpen) return [];
+    const q = normalizeText(addSemVagaSearch);
+    return [...militaresComVaga]
+      .filter((m) => {
+        if (!q) return true;
+        return (
+          normalizeText(m.nomeGuerra).includes(q) ||
+          normalizeText(m.nomeCompleto).includes(q) ||
+          normalizeText(m.matricula).includes(q) ||
+          normalizeText(m.postoGraduacao).includes(q) ||
+          normalizeText(m.situacao).includes(q) ||
+          normalizeText(m.funcao).includes(q)
+        );
+      })
+      .sort((a, b) =>
+        (a.nomeGuerra || a.nomeCompleto).localeCompare(b.nomeGuerra || b.nomeCompleto, 'pt-BR')
+      );
+  }, [isAddSemVagaModalOpen, militaresComVaga, addSemVagaSearch]);
+
+  const filteredMilitaresSemVaga = useMemo(() => {
+    const q = normalizeText(searchTerm);
+    if (!q) return militaresSemVaga;
+    return militaresSemVaga.filter(
+      (m) =>
+        normalizeText(m.nomeGuerra).includes(q) ||
+        normalizeText(m.nomeCompleto).includes(q) ||
+        normalizeText(m.matricula).includes(q) ||
+        normalizeText(m.postoGraduacao).includes(q) ||
+        normalizeText(m.situacao).includes(q) ||
+        normalizeText(m.funcao).includes(q) ||
+        normalizeText(m.semClassificacaoMotivo || '').includes(q) ||
+        'sem vaga lts judicial movimentado'.includes(q)
+    );
+  }, [militaresSemVaga, searchTerm]);
 
   const metrics = useMemo(() => {
     const totalPrevistas = classificacoes.reduce((acc, c) => acc + c.previstas, 0);
@@ -757,12 +1050,13 @@ export const GestaoClassificacoes: React.FC<GestaoClassificacoesProps> = ({
     const totalPracasPrevistas = classificacoes
       .filter((c) => c.categoria === 'Praças')
       .reduce((acc, c) => acc + c.previstas, 0);
-    const totalPreenchidas = efetivo.length;
+    const totalPreenchidas = militaresComVaga.length;
     const totalRestantes = classificacoes.reduce((acc, c) => acc + c.restantes, 0);
-    const reclassificadosCount = efetivo.filter(
+    const reclassificadosCount = militaresComVaga.filter(
       (m) => getEffectiveKey(m) !== getAutoKey(m)
     ).length;
     const comRestantesCount = classificacoes.filter((c) => c.restantes > 0).length;
+    const semVagaCount = militaresSemVaga.length;
 
     return {
       totalPrevistas,
@@ -772,10 +1066,12 @@ export const GestaoClassificacoes: React.FC<GestaoClassificacoesProps> = ({
       totalRestantes,
       reclassificadosCount,
       comRestantesCount,
+      semVagaCount,
     };
-  }, [classificacoes, efetivo]);
+  }, [classificacoes, militaresComVaga, militaresSemVaga]);
 
   const filteredClassificacoes = useMemo(() => {
+    if (activeFilter === 'sem_vaga') return [];
     const query = searchTerm.trim().toLowerCase();
 
     return activeClassificacoes
@@ -921,6 +1217,21 @@ export const GestaoClassificacoes: React.FC<GestaoClassificacoesProps> = ({
     commitReclassificacao(militar, targetKey, targetFuncao);
   };
 
+  const handleDropOnSemVaga = (e: React.DragEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const militarId = draggingMilitarId || e.dataTransfer.getData('text/plain');
+    const militar = efetivo.find((m) => m.id === militarId) || null;
+    setDraggingMilitarId(null);
+    setDragOverTarget(null);
+    if (!militar || militar.semClassificacaoVaga) return;
+    onSetSemClassificacaoVaga(
+      militar.id,
+      true,
+      militar.semClassificacaoMotivo || inferDefaultMotivo(militar)
+    );
+  };
+
   const draftTotalVagas = useMemo(
     () => CLASSIFICACAO_CATALOG.reduce((acc, c) => acc + (Number(draftQuadro[c.key]) || 0), 0),
     [draftQuadro]
@@ -945,6 +1256,7 @@ export const GestaoClassificacoes: React.FC<GestaoClassificacoesProps> = ({
     },
     { id: 'reclassificados', label: 'Em Outra Vaga', count: metrics.reclassificadosCount },
     { id: 'restantes', label: 'Com Vagas Restantes', count: metrics.comRestantesCount },
+    { id: 'sem_vaga', label: 'Sem Ocupar Vaga', count: metrics.semVagaCount },
   ];
 
   const modalGroups: {
@@ -1103,6 +1415,7 @@ export const GestaoClassificacoes: React.FC<GestaoClassificacoesProps> = ({
             <p className="text-[11px] text-slate-500 truncate">
               Toque em qualquer vaga para ver detalhes ou alterar a classificação.
             </p>
+            <LastUpdatedBadge timestamp={lastUpdatedAt} className="mt-1.5" />
           </div>
         </div>
 
@@ -1279,8 +1592,151 @@ export const GestaoClassificacoes: React.FC<GestaoClassificacoesProps> = ({
         </div>
       )}
 
+      {/* Campo Dedicado: Situações Excepcionais (Sem Ocupação de Vaga + Motivo ao Lado) */}
+      {(activeFilter === 'todos' ||
+        activeFilter === 'sem_vaga' ||
+        (searchTerm.trim() !== '' && filteredMilitaresSemVaga.length > 0)) && (() => {
+        const dropAllowedOnSemVaga = Boolean(
+          draggingMilitar && !draggingMilitar.semClassificacaoVaga
+        );
+        const isSemVagaDragTarget =
+          Boolean(dragOverTarget?.semVaga) && dropAllowedOnSemVaga;
+
+        return (
+          <div
+            data-sem-vaga-drop="true"
+            onDragOver={(e) => {
+              if (dropAllowedOnSemVaga) {
+                e.preventDefault();
+                e.stopPropagation();
+                e.dataTransfer.dropEffect = 'move';
+                if (!dragOverTarget?.semVaga) {
+                  setDragOverTarget({ semVaga: true });
+                }
+              }
+            }}
+            onDragLeave={(e) => {
+              if (!e.currentTarget.contains(e.relatedTarget as Node)) {
+                if (dragOverTarget?.semVaga) setDragOverTarget(null);
+              }
+            }}
+            onDrop={handleDropOnSemVaga}
+            className={`bg-white rounded-2xl border shadow-xs p-3 sm:p-4 space-y-2.5 transition-all ${
+              isSemVagaDragTarget
+                ? 'border-blue-600 ring-2 ring-blue-500/40 bg-blue-50/30'
+                : dropAllowedOnSemVaga
+                ? 'border-amber-400 border-dashed ring-1 ring-amber-300/70'
+                : 'border-amber-200/90'
+            }`}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center flex-wrap gap-1.5 sm:gap-2 min-w-0">
+                <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs sm:text-sm font-extrabold tracking-tight bg-amber-600 text-white shrink-0">
+                  <UserMinus size={14} />
+                  <span>SEM OCUPAR VAGA</span>
+                </span>
+                <span className="text-xs sm:text-sm font-bold text-slate-900">
+                  Situações Excepcionais
+                </span>
+                <span className="inline-flex items-center px-2 py-0.5 rounded-lg text-[11px] font-bold bg-amber-50 text-amber-900 border border-amber-200 tabular-nums">
+                  {militaresSemVaga.length}{' '}
+                  {militaresSemVaga.length === 1 ? 'militar' : 'militares'}
+                </span>
+              </div>
+
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAddSemVagaSearch('');
+                    setAddSemVagaMotivo('');
+                    setAddSemVagaSelectedId(null);
+                    setIsAddSemVagaModalOpen(true);
+                  }}
+                  className="h-8 px-2.5 sm:px-3 rounded-xl bg-[#0F2447] hover:bg-[#173363] text-white text-[11px] sm:text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition-colors"
+                >
+                  <UserPlus size={13} />
+                  <span>Incluir Militar</span>
+                </button>
+
+                {militaresSemVaga.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setIsSemVagaCollapsed((prev) => !prev)}
+                    aria-label={
+                      isSemVagaCollapsed
+                        ? 'Expandir situações excepcionais'
+                        : 'Recolher situações excepcionais'
+                    }
+                    className="w-7 h-7 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-600 flex items-center justify-center cursor-pointer transition-colors"
+                  >
+                    {isSemVagaCollapsed ? <ChevronDown size={15} /> : <ChevronUp size={15} />}
+                  </button>
+                )}
+              </div>
+            </div>
+
+            <p className="text-[11px] text-slate-500">
+              Militares em LTS, afastamento por decisão judicial, recém-movimentados aguardando publicação ou outras situações pontuais que ainda não ocupam vaga no quadro.
+            </p>
+
+            {isSemVagaDragTarget && (
+              <div className="px-3 py-1.5 rounded-lg bg-blue-600 text-white text-[11px] font-semibold text-center">
+                Solte aqui para retirar da vaga atual e registrar em Situações Excepcionais
+              </div>
+            )}
+
+            {filteredMilitaresSemVaga.length === 0 ? (
+              <div className="px-3 py-2.5 rounded-xl bg-amber-50/40 border border-dashed border-amber-200 flex items-center justify-between gap-2 text-[11px] text-slate-500">
+                <span>
+                  {dropAllowedOnSemVaga
+                    ? 'Solte o militar aqui para movê-lo sem ocupar vaga.'
+                    : searchTerm.trim()
+                    ? 'Nenhum militar em situação excepcional corresponde à busca.'
+                    : 'Nenhum militar em situação excepcional no momento. Clique em "Incluir Militar" ou arraste um cartão para cá.'}
+                </span>
+              </div>
+            ) : (
+              !isSemVagaCollapsed && (
+                <div className="space-y-1.5">
+                  <div className="hidden md:grid grid-cols-[minmax(0,1fr)_1px_minmax(0,1.25fr)] gap-3 px-3.5 pt-0.5">
+                    <span className="text-[11px] font-semibold text-slate-500">
+                      Militar / Origem
+                    </span>
+                    <span aria-hidden="true" />
+                    <span className="text-[11px] font-semibold text-slate-500">
+                      Motivo (editável ao lado)
+                    </span>
+                  </div>
+                  <div className="space-y-1.5">
+                    {filteredMilitaresSemVaga.map((militar) => {
+                      const autoKey = getAutoKey(militar);
+                      const autoTag = DISPLAY_TAG_MAP.get(autoKey) || autoKey;
+                      return (
+                        <ExceptionalMilitarRow
+                          key={militar.id}
+                          militar={militar}
+                          autoTag={autoTag}
+                          isDragging={draggingMilitarId === militar.id}
+                          onDragStart={handleDragStart}
+                          onDragEnd={handleDragEnd}
+                          onTouchStart={startTouchLongPress}
+                          onOpenDetails={(m) => setSelectedMilitarId(m.id)}
+                          onSaveMotivo={onUpdateSemClassificacaoMotivo}
+                          onRestoreToVaga={(id) => onSetSemClassificacaoVaga(id, false)}
+                        />
+                      );
+                    })}
+                  </div>
+                </div>
+              )
+            )}
+          </div>
+        );
+      })()}
+
       {/* Lista Compacta dos Grupos de Classificação */}
-      {filteredClassificacoes.length === 0 ? (
+      {activeFilter !== 'sem_vaga' && filteredClassificacoes.length === 0 ? (
         <div className="bg-white rounded-2xl border border-slate-200/80 shadow-xs p-6 text-center">
           <p className="text-xs font-semibold text-slate-700">
             Nenhuma classificação ou militar encontrado para o filtro aplicado.
@@ -1296,7 +1752,7 @@ export const GestaoClassificacoes: React.FC<GestaoClassificacoesProps> = ({
             Limpar filtros
           </button>
         </div>
-      ) : (
+      ) : activeFilter !== 'sem_vaga' ? (
         <div className="space-y-3">
           {filteredClassificacoes.map((topic) => {
             const hasNamedSlots = topic.namedSlots.length > 0;
@@ -1579,7 +2035,7 @@ export const GestaoClassificacoes: React.FC<GestaoClassificacoesProps> = ({
             );
           })}
         </div>
-      )}
+      ) : null}
 
       {/* Modal: Detalhes e Edição da Classificação do Militar */}
       {selectedDetail && (
@@ -1592,13 +2048,15 @@ export const GestaoClassificacoes: React.FC<GestaoClassificacoesProps> = ({
             onClick={(e) => e.stopPropagation()}
           >
             {(() => {
-              const { militar, topic, vagaLabel, slotFuncao } = selectedDetail;
+              const { militar, topic, vagaLabel, slotFuncao, isSemVaga } = selectedDetail;
               const autoKey = getAutoKey(militar);
               const effectiveKey = getEffectiveKey(militar);
-              const isReclassificado = effectiveKey !== autoKey;
+              const isReclassificado = !isSemVaga && effectiveKey !== autoKey;
               const isOficial = isOficialPostoGraduacao(militar.postoGraduacao);
               const autoTag = DISPLAY_TAG_MAP.get(autoKey) || autoKey;
-              const currentSelectValue = slotFuncao
+              const currentSelectValue = isSemVaga
+                ? '__SEM_VAGA__'
+                : slotFuncao
                 ? `${effectiveKey}::${slotFuncao}`
                 : effectiveKey;
 
@@ -1607,8 +2065,12 @@ export const GestaoClassificacoes: React.FC<GestaoClassificacoesProps> = ({
                   <div className="flex items-start justify-between gap-3 border-b border-slate-100 pb-3">
                     <div className="min-w-0 space-y-1">
                       <div className="flex items-center flex-wrap gap-1.5">
-                        <span className="px-2.5 py-0.5 rounded-md text-[11px] font-extrabold bg-[#0F2447] text-white">
-                          {topic.displayTag}
+                        <span
+                          className={`px-2.5 py-0.5 rounded-md text-[11px] font-extrabold text-white ${
+                            isSemVaga ? 'bg-amber-600' : 'bg-[#0F2447]'
+                          }`}
+                        >
+                          {isSemVaga ? 'SEM OCUPAR VAGA' : topic.displayTag}
                         </span>
                         <span className="px-2 py-0.5 rounded-md text-[11px] font-semibold bg-slate-100 text-slate-700 border border-slate-200 tabular-nums">
                           {vagaLabel}
@@ -1622,7 +2084,9 @@ export const GestaoClassificacoes: React.FC<GestaoClassificacoesProps> = ({
                         </span>
                       </div>
                       <h3 className="text-sm sm:text-base font-extrabold text-slate-900 leading-snug">
-                        {slotFuncao || militar.funcao?.trim() || topic.nomeCompleto}
+                        {isSemVaga
+                          ? 'Situação Excepcional (Não ocupa vaga no quadro)'
+                          : slotFuncao || militar.funcao?.trim() || topic.nomeCompleto}
                       </h3>
                     </div>
 
@@ -1639,7 +2103,7 @@ export const GestaoClassificacoes: React.FC<GestaoClassificacoesProps> = ({
                   {/* Dados Completos do Militar */}
                   <div
                     className={`rounded-xl border p-3.5 space-y-2 ${
-                      isReclassificado
+                      isReclassificado || isSemVaga
                         ? 'bg-amber-50/70 border-amber-200'
                         : 'bg-slate-50/80 border-slate-200/80'
                     }`}
@@ -1689,7 +2153,7 @@ export const GestaoClassificacoes: React.FC<GestaoClassificacoesProps> = ({
                     )}
                   </div>
 
-                  {/* Controles Preservação de Funcionalidades */}
+                  {/* Controles de Classificação & Situação Excepcional */}
                   <div className="space-y-3">
                     {isOficial && (
                       <div className="flex items-center justify-between gap-3 p-3 rounded-xl border border-slate-200 bg-white">
@@ -1723,14 +2187,86 @@ export const GestaoClassificacoes: React.FC<GestaoClassificacoesProps> = ({
                       </div>
                     )}
 
+                    {/* Situação Excepcional (Sem Ocupar Vaga + Motivo) */}
+                    <div className="p-3 rounded-xl border border-amber-200 bg-amber-50/40 space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-bold text-amber-950 flex items-center gap-1.5">
+                          <UserMinus size={14} className="text-amber-700" />
+                          <span>Situação Excepcional (Sem Ocupar Vaga)</span>
+                        </span>
+                        {isSemVaga && (
+                          <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-amber-200/80 text-amber-950">
+                            Ativo
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="flex flex-wrap gap-1">
+                        {MOTIVOS_EXCEPCIONAIS_PRESETS.map((preset) => (
+                          <button
+                            key={preset}
+                            type="button"
+                            onClick={() => setDetailMotivoDraft(preset)}
+                            className={`px-2 py-0.5 rounded-md text-[10px] font-semibold border transition-colors cursor-pointer ${
+                              detailMotivoDraft === preset
+                                ? 'bg-[#0F2447] text-white border-[#0F2447]'
+                                : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-100'
+                            }`}
+                          >
+                            {preset}
+                          </button>
+                        ))}
+                      </div>
+
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="text"
+                          value={detailMotivoDraft}
+                          maxLength={200}
+                          onChange={(e) => setDetailMotivoDraft(e.target.value)}
+                          placeholder="Informe o motivo (ex: LTS, Decisão Judicial, Recém movimentado)..."
+                          className="flex-1 min-w-0 h-9 px-2.5 bg-white border border-amber-300 rounded-lg text-xs text-slate-900 placeholder:text-slate-400 focus:outline-hidden focus:ring-2 focus:ring-[#0F2447]/20"
+                        />
+                        {isSemVaga ? (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onUpdateSemClassificacaoMotivo(militar.id, detailMotivoDraft.trim())
+                            }
+                            className="h-9 px-3 rounded-lg bg-[#0F2447] hover:bg-[#173363] text-white text-xs font-semibold flex items-center gap-1 cursor-pointer shrink-0"
+                          >
+                            <Check size={13} />
+                            <span>Salvar</span>
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onSetSemClassificacaoVaga(
+                                militar.id,
+                                true,
+                                detailMotivoDraft.trim() || inferDefaultMotivo(militar)
+                              );
+                            }}
+                            className="h-9 px-3 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold cursor-pointer shrink-0"
+                          >
+                            Mover s/ Vaga
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
                     <div className="space-y-1.5">
                       <label className="block text-xs font-bold text-slate-700">
-                        Alterar Classificação / Função
+                        {isSemVaga
+                          ? 'Classificar em uma Vaga do Quadro'
+                          : 'Alterar Classificação / Função'}
                       </label>
                       <select
                         value={currentSelectValue}
                         onChange={(e) => {
                           const rawVal = e.target.value;
+                          if (rawVal === '__SEM_VAGA__') return;
                           const [chosenKey, chosenFuncao] = rawVal.split('::') as [
                             ClassificacaoKey,
                             string | undefined,
@@ -1738,11 +2274,16 @@ export const GestaoClassificacoes: React.FC<GestaoClassificacoesProps> = ({
                           commitReclassificacao(militar, chosenKey, chosenFuncao);
                         }}
                         className={`w-full h-10 px-3 rounded-xl border text-xs font-semibold cursor-pointer focus:outline-hidden focus:ring-2 focus:ring-[#0F2447]/20 ${
-                          isReclassificado
+                          isReclassificado || isSemVaga
                             ? 'bg-amber-50 text-amber-950 border-amber-300'
                             : 'bg-slate-50 text-slate-800 border-slate-200 hover:bg-slate-100'
                         }`}
                       >
+                        {isSemVaga && (
+                          <option value="__SEM_VAGA__">
+                            Sem Ocupar Vaga — Selecione para classificar...
+                          </option>
+                        )}
                         {classificacoes
                           .filter((dest) => dest.previstas > 0 || dest.key === effectiveKey)
                           .map((dest) => {
@@ -1752,7 +2293,8 @@ export const GestaoClassificacoes: React.FC<GestaoClassificacoesProps> = ({
                                 <optgroup key={dest.key} label={dest.displayTag}>
                                   {funcoesDest.slice(0, dest.previstas).map((fn) => (
                                     <option key={`${dest.key}::${fn}`} value={`${dest.key}::${fn}`}>
-                                      {dest.key === autoKey &&
+                                      {!isSemVaga &&
+                                      dest.key === autoKey &&
                                       !militar.classificacaoPosto &&
                                       slotFuncao === fn
                                         ? `Atual: ${dest.displayTag} — ${fn}`
@@ -1775,7 +2317,16 @@ export const GestaoClassificacoes: React.FC<GestaoClassificacoesProps> = ({
                   </div>
 
                   <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100">
-                    {isReclassificado ? (
+                    {isSemVaga ? (
+                      <button
+                        type="button"
+                        onClick={() => onSetSemClassificacaoVaga(militar.id, false)}
+                        className="h-9 px-3 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-900 border border-emerald-300 text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-colors"
+                      >
+                        <RotateCcw size={13} />
+                        <span>Retornar para {autoTag}</span>
+                      </button>
+                    ) : isReclassificado ? (
                       <button
                         type="button"
                         onClick={() => onReclassificarMilitar(militar.id, null, null)}
@@ -1801,6 +2352,159 @@ export const GestaoClassificacoes: React.FC<GestaoClassificacoesProps> = ({
                 </>
               );
             })()}
+          </div>
+        </div>
+      )}
+
+      {/* Modal: Incluir Militar em Situações Excepcionais (Sem Ocupar Vaga) */}
+      {isAddSemVagaModalOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4 overflow-y-auto"
+          onClick={() => setIsAddSemVagaModalOpen(false)}
+        >
+          <div
+            className="bg-white rounded-t-3xl sm:rounded-2xl max-w-lg w-full p-5 sm:p-6 shadow-2xl border border-slate-200 space-y-3.5 sm:my-8"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3 border-b border-slate-100 pb-3">
+              <div>
+                <div className="flex items-center gap-1.5">
+                  <span className="px-2 py-0.5 rounded-md text-[11px] font-extrabold bg-amber-600 text-white">
+                    SEM OCUPAR VAGA
+                  </span>
+                </div>
+                <h3 className="text-sm font-extrabold text-slate-900 mt-1">
+                  Incluir Militar em Situação Excepcional
+                </h3>
+                <p className="text-[11px] text-slate-500">
+                  O militar deixará de ocupar vaga no quadro e poderá ter o motivo editado ao lado.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsAddSemVagaModalOpen(false)}
+                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="block text-xs font-bold text-slate-700">
+                1. Motivo da situação excepcional
+              </label>
+              <div className="flex flex-wrap gap-1">
+                {MOTIVOS_EXCEPCIONAIS_PRESETS.map((preset) => (
+                  <button
+                    key={preset}
+                    type="button"
+                    onClick={() => setAddSemVagaMotivo(preset)}
+                    className={`px-2 py-0.5 rounded-md text-[10px] font-semibold border transition-colors cursor-pointer ${
+                      addSemVagaMotivo === preset
+                        ? 'bg-[#0F2447] text-white border-[#0F2447]'
+                        : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
+                    }`}
+                  >
+                    {preset}
+                  </button>
+                ))}
+              </div>
+              <input
+                type="text"
+                value={addSemVagaMotivo}
+                maxLength={200}
+                onChange={(e) => setAddSemVagaMotivo(e.target.value)}
+                placeholder="Digite o motivo (ex: LTS, Decisão Judicial, Recém movimentado...)"
+                className="w-full h-9 px-3 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-900 focus:bg-white focus:outline-hidden focus:ring-2 focus:ring-[#0F2447]/15"
+              />
+            </div>
+
+            <div className="space-y-2">
+              <label className="block text-xs font-bold text-slate-700">
+                2. Selecione o militar
+              </label>
+              <div className="relative">
+                <Search
+                  size={14}
+                  className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"
+                />
+                <input
+                  type="text"
+                  value={addSemVagaSearch}
+                  onChange={(e) => setAddSemVagaSearch(e.target.value)}
+                  placeholder="Buscar por nome, matrícula ou posto..."
+                  className="w-full h-9 pl-8 pr-3 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-900 focus:bg-white focus:outline-hidden focus:ring-2 focus:ring-[#0F2447]/15"
+                />
+              </div>
+
+              <div className="max-h-[34vh] overflow-y-auto space-y-1.5 pr-1">
+                {addSemVagaCandidates.length === 0 ? (
+                  <p className="text-xs text-slate-500 text-center py-4">
+                    Nenhum militar encontrado.
+                  </p>
+                ) : (
+                  addSemVagaCandidates.map((m) => {
+                    const effKey = getEffectiveKey(m);
+                    const effTag = DISPLAY_TAG_MAP.get(effKey) || effKey;
+                    const isSelected = addSemVagaSelectedId === m.id;
+                    return (
+                      <button
+                        key={m.id}
+                        type="button"
+                        onClick={() => setAddSemVagaSelectedId(m.id)}
+                        className={`w-full text-left px-3 py-2 rounded-xl border flex items-center justify-between gap-2 transition-colors cursor-pointer ${
+                          isSelected
+                            ? 'bg-amber-50 border-amber-400 ring-1 ring-amber-400/50'
+                            : 'border-slate-200/80 hover:border-[#0F2447]/40 hover:bg-slate-50'
+                        }`}
+                      >
+                        <div className="min-w-0">
+                          <p className="text-xs font-bold text-[#0F2447] truncate">
+                            {m.postoGraduacao} {m.nomeGuerra}{' '}
+                            <span className="font-mono text-[10px] font-normal text-slate-500">
+                              (Mat. {m.matricula})
+                            </span>
+                          </p>
+                          <p className="text-[11px] text-slate-500 truncate">
+                            Atual: {effTag} • {m.situacao || 'Pronto'}
+                          </p>
+                        </div>
+                        {isSelected && <Check size={15} className="text-amber-700 shrink-0" />}
+                      </button>
+                    );
+                  })
+                )}
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+              <button
+                type="button"
+                onClick={() => setIsAddSemVagaModalOpen(false)}
+                className="h-9 px-3.5 rounded-xl border border-slate-200 hover:bg-slate-50 text-xs font-semibold text-slate-600 cursor-pointer"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                disabled={!addSemVagaSelectedId}
+                onClick={async () => {
+                  if (!addSemVagaSelectedId) return;
+                  const targetM = efetivo.find((m) => m.id === addSemVagaSelectedId);
+                  await onSetSemClassificacaoVaga(
+                    addSemVagaSelectedId,
+                    true,
+                    addSemVagaMotivo.trim() ||
+                      (targetM ? inferDefaultMotivo(targetM) : 'Situação excepcional')
+                  );
+                  setIsAddSemVagaModalOpen(false);
+                }}
+                className="h-9 px-4 rounded-xl bg-[#0F2447] hover:bg-[#173363] disabled:opacity-50 text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+              >
+                <Check size={14} />
+                <span>Incluir Sem Ocupar Vaga</span>
+              </button>
+            </div>
           </div>
         </div>
       )}

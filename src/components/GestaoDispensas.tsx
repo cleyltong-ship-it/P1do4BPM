@@ -27,10 +27,12 @@ import { DispensaMedicaLTS, EfetivoMilitar, TipoAfastamentoSaude } from '../type
 import { UploadDispensaModal } from './UploadDispensaModal';
 import { ManualDispensaModal } from './ManualDispensaModal';
 import { generateRelatorioDispensasPdf } from '../services/pdfReportService';
+import { LastUpdatedBadge } from './LastUpdatedBadge';
 
 interface GestaoDispensasProps {
   dispensas: DispensaMedicaLTS[];
   efetivo: EfetivoMilitar[];
+  lastUpdatedAt?: Date | null;
   onAddDispensa: (item: Omit<DispensaMedicaLTS, 'id' | 'criadoEm'>) => void;
   onUpdateDispensa: (id: string, updates: Partial<DispensaMedicaLTS>) => void;
   onDeleteDispensa: (id: string) => void;
@@ -39,6 +41,7 @@ interface GestaoDispensasProps {
 export const GestaoDispensas: React.FC<GestaoDispensasProps> = ({
   dispensas,
   efetivo,
+  lastUpdatedAt,
   onAddDispensa,
   onUpdateDispensa,
   onDeleteDispensa,
@@ -180,6 +183,7 @@ export const GestaoDispensas: React.FC<GestaoDispensasProps> = ({
             <p className="text-xs text-slate-500 mt-0.5">
               Leitura automática de atestados e laudos (PDF ou JPG/PNG), dias de afastamento, retorno previsto e CID.
             </p>
+            <LastUpdatedBadge timestamp={lastUpdatedAt} className="mt-2" />
           </div>
         </div>
 

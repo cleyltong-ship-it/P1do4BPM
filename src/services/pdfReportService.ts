@@ -15,6 +15,7 @@ import {
   buildClassificacoesTopics,
   getMilitarAutoKey,
   getMilitarEffectiveKey,
+  getMilitaresSemClassificacaoVaga,
 } from './classificacoesUtils';
 import { calcularDiasSemOperacao } from './supervisoresDatabase';
 
@@ -327,6 +328,29 @@ export async function generateRelatorioGeralPdf(params: RelatorioGeralParams): P
       theme: 'grid',
       styles: { fontSize: 7.8, cellPadding: 2 },
       headStyles: { fillColor: [30, 58, 138], textColor: 255, fontStyle: 'bold' },
+      alternateRowStyles: { fillColor: LIGHT_BG_RGB },
+    });
+    y = getFinalY(doc, y + 25);
+  }
+
+  const semVagaGeral = getMilitaresSemClassificacaoVaga(efetivo);
+  if (semVagaGeral.length > 0) {
+    autoTable(doc, {
+      startY: y,
+      head: [['Militar (Situação Excepcional s/ Vaga)', 'Matrícula', 'Quadro Origem', 'Situação', 'Motivo']],
+      body: semVagaGeral.map((m) => {
+        const autoKey = getMilitarAutoKey(m);
+        return [
+          `${m.postoGraduacao} ${m.nomeGuerra}`,
+          m.matricula,
+          DISPLAY_TAG_MAP.get(autoKey) || autoKey,
+          m.situacao || '—',
+          m.semClassificacaoMotivo?.trim() || 'Não informado',
+        ];
+      }),
+      theme: 'grid',
+      styles: { fontSize: 7.8, cellPadding: 2 },
+      headStyles: { fillColor: [180, 83, 9], textColor: 255, fontStyle: 'bold' },
       alternateRowStyles: { fillColor: LIGHT_BG_RGB },
     });
     y = getFinalY(doc, y + 25);
@@ -1387,15 +1411,18 @@ export async function generateRelatorioClassificacoesPdf(
   const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' }) as JsPdfWithAutoTable;
 
   const topics = buildClassificacoesTopics(efetivo, quadroVagas);
+  const militaresSemVaga = getMilitaresSemClassificacaoVaga(efetivo);
   const activeTopics = topics.filter((t) => t.previstas > 0 || t.militares.length > 0);
   const totalPrevistas = activeTopics.reduce((acc, t) => acc + t.previstas, 0);
-  const totalPreenchidas = efetivo.length;
+  const totalPreenchidas = activeTopics.reduce((acc, t) => acc + t.preenchidas, 0);
   const totalRestantes = activeTopics.reduce((acc, t) => acc + t.restantes, 0);
 
   let y = drawDocumentHeader(
     doc,
     'RELATÓRIO DE CLASSIFICAÇÕES E QUADRO DE VAGAS',
-    `Previstas: ${totalPrevistas} • Preenchidas: ${totalPreenchidas} • Restantes: ${totalRestantes}`,
+    `Previstas: ${totalPrevistas} • Preenchidas: ${totalPreenchidas} • Restantes: ${totalRestantes}${
+      militaresSemVaga.length > 0 ? ` • Sem Ocupar Vaga: ${militaresSemVaga.length}` : ''
+    }`,
     brasao
   );
 
@@ -1482,6 +1509,35 @@ export async function generateRelatorioClassificacoesPdf(
       theme: 'striped',
       styles: { fontSize: 7.5, cellPadding: 1.8 },
       headStyles: { fillColor: NAVY_RGB, textColor: 255, fontStyle: 'bold' },
+      alternateRowStyles: { fillColor: LIGHT_BG_RGB },
+    });
+    y = getFinalY(doc, y + 22);
+  }
+
+  if (militaresSemVaga.length > 0) {
+    y = drawSectionHeading(
+      doc,
+      `4. SITUAÇÕES EXCEPCIONAIS — SEM OCUPAÇÃO DE VAGA (${militaresSemVaga.length})`,
+      y
+    );
+    autoTable(doc, {
+      startY: y,
+      head: [['Nº', 'Militar', 'Nome Completo', 'Matrícula', 'Origem (Quadro)', 'Situação', 'Motivo']],
+      body: militaresSemVaga.map((m, idx) => {
+        const autoKey = getMilitarAutoKey(m);
+        return [
+          String(idx + 1),
+          `${m.postoGraduacao} ${m.nomeGuerra}`,
+          m.nomeCompleto,
+          m.matricula,
+          DISPLAY_TAG_MAP.get(autoKey) || autoKey,
+          m.situacao || '—',
+          m.semClassificacaoMotivo?.trim() || 'Não informado',
+        ];
+      }),
+      theme: 'striped',
+      styles: { fontSize: 7.5, cellPadding: 1.8 },
+      headStyles: { fillColor: [180, 83, 9], textColor: 255, fontStyle: 'bold' },
       alternateRowStyles: { fillColor: LIGHT_BG_RGB },
     });
   }

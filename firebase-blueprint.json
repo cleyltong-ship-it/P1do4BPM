@@ -77,6 +77,13 @@
           "type": "string",
           "maxLength": 120
         },
+        "semClassificacaoVaga": {
+          "type": "boolean"
+        },
+        "semClassificacaoMotivo": {
+          "type": "string",
+          "maxLength": 200
+        },
         "nomeGuerra": {
           "type": "string",
           "minLength": 1,
@@ -548,6 +555,52 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "TabUpdateMetadata": {
+      "title": "TabUpdateMetadata",
+      "description": "Registro compartilhado da data e hora da última atualização de cada aba do sistema.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "efetivoAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "feriasAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "dispensasAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "extrasAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "supervisoresAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "classificacoesAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -582,6 +635,10 @@
     "/classificacao_quadros/{quadroId}": {
       "schema": { "$ref": "#/entities/ClassificacaoQuadro" },
       "description": "Configuração compartilhada de vagas previstas por patente/graduação do 4º BPM."
+    },
+    "/app_metadata/{docId}": {
+      "schema": { "$ref": "#/entities/TabUpdateMetadata" },
+      "description": "Metadados compartilhados de última atualização por aba do sistema."
     }
   }
 }
