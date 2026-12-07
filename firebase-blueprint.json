@@ -557,31 +557,31 @@
     },
     "/efetivo/{militarId}": {
       "schema": { "$ref": "#/entities/EfetivoMilitar" },
-      "description": "Registros do efetivo militar pertencentes ao usuário."
+      "description": "Registros compartilhados do efetivo militar do 4º BPM acessíveis a todos os usuários verificados."
     },
     "/ferias/{feriasId}": {
       "schema": { "$ref": "#/entities/PrevisaoFerias" },
-      "description": "Registros de previsão de férias pertencentes ao usuário."
+      "description": "Registros compartilhados de previsão de férias do 4º BPM acessíveis a todos os usuários verificados."
     },
     "/dispensas/{dispensaId}": {
       "schema": { "$ref": "#/entities/DispensaMedicaLTS" },
-      "description": "Registros médicos de dispensas e LTS pertencentes ao usuário."
+      "description": "Registros compartilhados de dispensas médicas e LTS do 4º BPM acessíveis a todos os usuários verificados."
     },
     "/supervisores/{supervisorId}": {
       "schema": { "$ref": "#/entities/SupervisorOficial" },
-      "description": "Oficiais concorrentes à escala de supervisor pertencentes ao usuário."
+      "description": "Registros compartilhados de oficiais concorrentes à escala de supervisor do 4º BPM."
     },
     "/supervisor_operacoes/{operacaoId}": {
       "schema": { "$ref": "#/entities/OperacaoSupervisor" },
-      "description": "Operações registradas vinculadas a um oficial supervisor."
+      "description": "Operações compartilhadas registradas vinculadas a um oficial supervisor."
     },
     "/extras_registros/{registroId}": {
       "schema": { "$ref": "#/entities/ExtrasRegistro" },
-      "description": "Cache persistente dos registros de serviços extras do usuário."
+      "description": "Registros compartilhados de serviços extras dos militares do 4º BPM."
     },
     "/classificacao_quadros/{quadroId}": {
       "schema": { "$ref": "#/entities/ClassificacaoQuadro" },
-      "description": "Configuração de vagas previstas por patente/graduação pertencente ao usuário."
+      "description": "Configuração compartilhada de vagas previstas por patente/graduação do 4º BPM."
     }
   }
 }

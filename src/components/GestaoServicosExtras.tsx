@@ -114,57 +114,16 @@ export const GestaoServicosExtras: React.FC<GestaoServicosExtrasProps> = ({
     }
   }, []);
 
-  // Sincronização em tempo real com Firestore (extras_registros)
+  // Sincronização em tempo real com Firestore (extras_registros compartilhados)
   useEffect(() => {
     if (!firebaseUserId) return;
-    const unsub = subscribeExtrasRegistros(firebaseUserId, (cloudItems) => {
-      if (cloudItems.length === 0) return;
-      setData((prev) => {
-        if (prev.length === 0) {
-          saveLocalExtrasData(cloudItems);
-          return cloudItems;
-        }
-        const mergedMap = new Map<string, SoldierService>();
-        prev.forEach((s) => mergedMap.set(cleanName(s.name), s));
-        cloudItems.forEach((c) => {
-          const key = cleanName(c.name);
-          const existing = mergedMap.get(key);
-          if (!existing) {
-            mergedMap.set(key, c);
-          } else {
-            const allD = [...existing.allServices];
-            c.allServices.forEach((d) => {
-              if (!allD.some((x) => x.getTime() === d.getTime())) allD.push(d);
-            });
-            allD.sort((a, b) => a.getTime() - b.getTime());
-            const mergedHistory = [...existing.history];
-            c.history.forEach((h) => {
-              if (!mergedHistory.some((mh) => mh.original === h.original && mh.month === h.month && mh.day === h.day)) {
-                mergedHistory.push(h);
-              }
-            });
-            const mergedFuture = [...(existing.futureExtras || [])];
-            (c.futureExtras || []).forEach((f) => {
-              if (!mergedFuture.some((mf) => mf.original === f.original)) {
-                mergedFuture.push(f);
-              }
-            });
-            mergedMap.set(key, {
-              ...existing,
-              allServices: allD,
-              lastService:
-                c.lastService && (!existing.lastService || c.lastService > existing.lastService)
-                  ? c.lastService
-                  : existing.lastService,
-              history: mergedHistory,
-              futureExtras: mergedFuture,
-            });
-          }
-        });
-        const merged = Array.from(mergedMap.values());
-        saveLocalExtrasData(merged);
-        return merged;
-      });
+    const unsub = subscribeExtrasRegistros((cloudItems) => {
+      setData(cloudItems);
+      if (cloudItems.length > 0) {
+        saveLocalExtrasData(cloudItems);
+      } else {
+        clearLocalExtrasData();
+      }
     });
     return () => unsub();
   }, [firebaseUserId]);

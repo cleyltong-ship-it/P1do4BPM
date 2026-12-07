@@ -35,6 +35,11 @@ service cloud.firestore {
       return isVerifiedUser() && ownerId == request.auth.uid;
     }
 
+    function isMember() {
+      return isVerifiedUser()
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid));
+    }
+
     function isValidPostoGraduacao(val) {
       return val is string && val in [
         'Cel', 'Ten-Cel', 'Maj', 'Cap', '1º Ten', '2º Ten',
@@ -284,7 +289,7 @@ service cloud.firestore {
     }
 
     // =========================================================================
-    // Collection Match Rules
+    // Collection Match Rules (Shared 4º BPM Workspace for Verified Members)
     // =========================================================================
 
     // Users (Owner-only PII protection; no blanket reads or user enumeration)
@@ -307,21 +312,19 @@ service cloud.firestore {
       allow delete: if false;
     }
 
-    // Efetivo Militar
+    // Efetivo Militar (Compartilhado entre todos os usuários verificados)
     match /efetivo/{militarId} {
-      allow get: if isValidId(militarId) && isOwner(existing().ownerId);
-      allow list: if isVerifiedUser() && existing().ownerId == request.auth.uid;
-      allow create: if isVerifiedUser()
+      allow get: if isValidId(militarId) && isMember() && isValidId(existing().ownerId);
+      allow list: if isMember() && isValidId(existing().ownerId);
+      allow create: if isMember()
         && isValidId(militarId)
         && isValidEfetivoMilitar(incoming())
         && incoming().ownerId == request.auth.uid
         && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time
-        && exists(/databases/$(database)/documents/users/$(incoming().ownerId));
-      allow update: if isVerifiedUser()
+        && incoming().updatedAt == request.time;
+      allow update: if isMember()
         && isValidId(militarId)
         && isValidEfetivoMilitar(incoming())
-        && existing().ownerId == request.auth.uid
         && incoming().ownerId == existing().ownerId
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
@@ -333,24 +336,22 @@ service cloud.firestore {
             'grupoEscala', 'observacao', 'dataRetorno', 'updatedAt'
           ])
         );
-      allow delete: if isValidId(militarId) && isOwner(existing().ownerId);
+      allow delete: if isValidId(militarId) && isMember();
     }
 
-    // Previsão de Férias
+    // Previsão de Férias (Compartilhada entre todos os usuários verificados)
     match /ferias/{feriasId} {
-      allow get: if isValidId(feriasId) && isOwner(existing().ownerId);
-      allow list: if isVerifiedUser() && existing().ownerId == request.auth.uid;
-      allow create: if isVerifiedUser()
+      allow get: if isValidId(feriasId) && isMember() && isValidId(existing().ownerId);
+      allow list: if isMember() && isValidId(existing().ownerId);
+      allow create: if isMember()
         && isValidId(feriasId)
         && isValidPrevisaoFerias(incoming())
         && incoming().ownerId == request.auth.uid
         && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time
-        && exists(/databases/$(database)/documents/users/$(incoming().ownerId));
-      allow update: if isVerifiedUser()
+        && incoming().updatedAt == request.time;
+      allow update: if isMember()
         && isValidId(feriasId)
         && isValidPrevisaoFerias(incoming())
-        && existing().ownerId == request.auth.uid
         && incoming().ownerId == existing().ownerId
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
@@ -362,24 +363,22 @@ service cloud.firestore {
           ])) ||
           (existing().situacao == 'Concluída' && incoming().diff(existing()).affectedKeys().hasOnly(['observacao', 'categoria', 'updatedAt']))
         );
-      allow delete: if isValidId(feriasId) && isOwner(existing().ownerId);
+      allow delete: if isValidId(feriasId) && isMember();
     }
 
-    // Dispensas Médicas & LTS
+    // Dispensas Médicas & LTS (Compartilhadas entre todos os usuários verificados)
     match /dispensas/{dispensaId} {
-      allow get: if isValidId(dispensaId) && isOwner(existing().ownerId);
-      allow list: if isVerifiedUser() && existing().ownerId == request.auth.uid;
-      allow create: if isVerifiedUser()
+      allow get: if isValidId(dispensaId) && isMember() && isValidId(existing().ownerId);
+      allow list: if isMember() && isValidId(existing().ownerId);
+      allow create: if isMember()
         && isValidId(dispensaId)
         && isValidDispensaMedicaLTS(incoming())
         && incoming().ownerId == request.auth.uid
         && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time
-        && exists(/databases/$(database)/documents/users/$(incoming().ownerId));
-      allow update: if isVerifiedUser()
+        && incoming().updatedAt == request.time;
+      allow update: if isMember()
         && isValidId(dispensaId)
         && isValidDispensaMedicaLTS(incoming())
-        && existing().ownerId == request.auth.uid
         && incoming().ownerId == existing().ownerId
         && incoming().criadoEm == existing().criadoEm
         && incoming().createdAt == existing().createdAt
@@ -393,24 +392,22 @@ service cloud.firestore {
           ])) ||
           (existing().situacao == 'Concluída' && incoming().diff(existing()).affectedKeys().hasOnly(['observacoes', 'homologada', 'updatedAt']))
         );
-      allow delete: if isValidId(dispensaId) && isOwner(existing().ownerId);
+      allow delete: if isValidId(dispensaId) && isMember();
     }
 
-    // Supervisores (Oficiais concorrentes à escala)
+    // Supervisores (Compartilhados entre todos os usuários verificados)
     match /supervisores/{supervisorId} {
-      allow get: if isValidId(supervisorId) && isOwner(existing().ownerId);
-      allow list: if isVerifiedUser() && existing().ownerId == request.auth.uid;
-      allow create: if isVerifiedUser()
+      allow get: if isValidId(supervisorId) && isMember() && isValidId(existing().ownerId);
+      allow list: if isMember() && isValidId(existing().ownerId);
+      allow create: if isMember()
         && isValidId(supervisorId)
         && isValidSupervisorOficial(incoming())
         && incoming().ownerId == request.auth.uid
         && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time
-        && exists(/databases/$(database)/documents/users/$(incoming().ownerId));
-      allow update: if isVerifiedUser()
+        && incoming().updatedAt == request.time;
+      allow update: if isMember()
         && isValidId(supervisorId)
         && isValidSupervisorOficial(incoming())
-        && existing().ownerId == request.auth.uid
         && incoming().ownerId == existing().ownerId
         && incoming().criadoEm == existing().criadoEm
         && incoming().createdAt == existing().createdAt
@@ -426,25 +423,23 @@ service cloud.firestore {
             'ultimaOperacaoNome', 'ultimaOperacaoData', 'updatedAt'
           ])
         );
-      allow delete: if isValidId(supervisorId) && isOwner(existing().ownerId);
+      allow delete: if isValidId(supervisorId) && isMember();
     }
 
-    // Operações de Supervisores (Master Gate vinculada ao oficial supervisor)
+    // Operações de Supervisores (Compartilhadas; vinculada ao supervisor existente)
     match /supervisor_operacoes/{operacaoId} {
-      allow get: if isValidId(operacaoId) && isOwner(existing().ownerId);
-      allow list: if isVerifiedUser() && existing().ownerId == request.auth.uid;
-      allow create: if isVerifiedUser()
+      allow get: if isValidId(operacaoId) && isMember() && isValidId(existing().ownerId);
+      allow list: if isMember() && isValidId(existing().ownerId);
+      allow create: if isMember()
         && isValidId(operacaoId)
         && isValidOperacaoSupervisor(incoming())
         && incoming().ownerId == request.auth.uid
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
-        && existsAfter(/databases/$(database)/documents/supervisores/$(incoming().supervisorId))
-        && getAfter(/databases/$(database)/documents/supervisores/$(incoming().supervisorId)).data.ownerId == request.auth.uid;
-      allow update: if isVerifiedUser()
+        && existsAfter(/databases/$(database)/documents/supervisores/$(incoming().supervisorId));
+      allow update: if isMember()
         && isValidId(operacaoId)
         && isValidOperacaoSupervisor(incoming())
-        && existing().ownerId == request.auth.uid
         && incoming().ownerId == existing().ownerId
         && incoming().supervisorId == existing().supervisorId
         && incoming().criadoEm == existing().criadoEm
@@ -453,48 +448,44 @@ service cloud.firestore {
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'nomeOperacao', 'data', 'observacao', 'updatedAt'
         ]);
-      allow delete: if isValidId(operacaoId) && isOwner(existing().ownerId);
+      allow delete: if isValidId(operacaoId) && isMember();
     }
 
-    // Registros de Serviços Extras
+    // Registros de Serviços Extras (Compartilhados entre todos os usuários verificados)
     match /extras_registros/{registroId} {
-      allow get: if isValidId(registroId) && isOwner(existing().ownerId);
-      allow list: if isVerifiedUser() && existing().ownerId == request.auth.uid;
-      allow create: if isVerifiedUser()
+      allow get: if isValidId(registroId) && isMember() && isValidId(existing().ownerId);
+      allow list: if isMember() && isValidId(existing().ownerId);
+      allow create: if isMember()
         && isValidId(registroId)
         && isValidExtrasRegistro(incoming())
         && incoming().ownerId == request.auth.uid
         && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time
-        && exists(/databases/$(database)/documents/users/$(incoming().ownerId));
-      allow update: if isVerifiedUser()
+        && incoming().updatedAt == request.time;
+      allow update: if isMember()
         && isValidId(registroId)
         && isValidExtrasRegistro(incoming())
-        && existing().ownerId == request.auth.uid
         && incoming().ownerId == existing().ownerId
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'name', 'lastServiceIso', 'historyEntries', 'futureEntries', 'updatedAt'
         ]);
-      allow delete: if isValidId(registroId) && isOwner(existing().ownerId);
+      allow delete: if isValidId(registroId) && isMember();
     }
 
-    // Quadro de Vagas Previstas por Classificação (QOEM, QOE e Praças)
+    // Quadro de Vagas Previstas por Classificação (Compartilhado entre todos os usuários verificados)
     match /classificacao_quadros/{quadroId} {
-      allow get: if isValidId(quadroId) && isOwner(existing().ownerId);
-      allow list: if isVerifiedUser() && existing().ownerId == request.auth.uid;
-      allow create: if isVerifiedUser()
+      allow get: if isValidId(quadroId) && isMember() && isValidId(existing().ownerId);
+      allow list: if isMember() && isValidId(existing().ownerId);
+      allow create: if isMember()
         && isValidId(quadroId)
         && isValidClassificacaoQuadro(incoming())
         && incoming().ownerId == request.auth.uid
         && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time
-        && exists(/databases/$(database)/documents/users/$(incoming().ownerId));
-      allow update: if isVerifiedUser()
+        && incoming().updatedAt == request.time;
+      allow update: if isMember()
         && isValidId(quadroId)
         && isValidClassificacaoQuadro(incoming())
-        && existing().ownerId == request.auth.uid
         && incoming().ownerId == existing().ownerId
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
@@ -505,7 +496,7 @@ service cloud.firestore {
           'vagasSubten', 'vagas1Sgt', 'vagas2Sgt', 'vagas3Sgt',
           'vagasCb', 'vagasSd', 'updatedAt'
         ]);
-      allow delete: if isValidId(quadroId) && isOwner(existing().ownerId);
+      allow delete: if isValidId(quadroId) && isMember();
     }
   }
 }

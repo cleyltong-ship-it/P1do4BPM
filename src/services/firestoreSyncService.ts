@@ -9,9 +9,9 @@ import {
   deleteField,
   onSnapshot,
   query,
-  where,
   writeBatch,
   serverTimestamp,
+  limit,
   Unsubscribe,
 } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType, User } from '../firebase';
@@ -395,14 +395,13 @@ function buildSupervisorPayload(
 }
 
 // ============================================================================
-// Real-time Listeners (onSnapshot)
+// Real-time Listeners (onSnapshot — Shared 4º BPM Workspace)
 // ============================================================================
 export function subscribeEfetivo(
-  ownerId: string,
   onData: (items: EfetivoMilitar[]) => void
 ): Unsubscribe {
   const path = 'efetivo';
-  const q = query(collection(db, path), where('ownerId', '==', ownerId));
+  const q = query(collection(db, path), limit(2000));
   return onSnapshot(
     q,
     (snapshot) => {
@@ -444,11 +443,10 @@ export function subscribeEfetivo(
 }
 
 export function subscribeFerias(
-  ownerId: string,
   onData: (items: PrevisaoFerias[]) => void
 ): Unsubscribe {
   const path = 'ferias';
-  const q = query(collection(db, path), where('ownerId', '==', ownerId));
+  const q = query(collection(db, path), limit(2000));
   return onSnapshot(
     q,
     (snapshot) => {
@@ -478,11 +476,10 @@ export function subscribeFerias(
 }
 
 export function subscribeDispensas(
-  ownerId: string,
   onData: (items: DispensaMedicaLTS[]) => void
 ): Unsubscribe {
   const path = 'dispensas';
-  const q = query(collection(db, path), where('ownerId', '==', ownerId));
+  const q = query(collection(db, path), limit(2000));
   return onSnapshot(
     q,
     (snapshot) => {
@@ -518,7 +515,6 @@ export function subscribeDispensas(
 }
 
 export function subscribeSupervisoresEOperacoes(
-  ownerId: string,
   onData: (
     supervisoresRaw: Omit<SupervisorOficial, 'historicoOperacoes'>[],
     operacoesRaw: (OperacaoSupervisor & { supervisorId: string })[]
@@ -527,8 +523,8 @@ export function subscribeSupervisoresEOperacoes(
   let latestSups: Omit<SupervisorOficial, 'historicoOperacoes'>[] = [];
   let latestOps: (OperacaoSupervisor & { supervisorId: string })[] = [];
 
-  const supQuery = query(collection(db, 'supervisores'), where('ownerId', '==', ownerId));
-  const opQuery = query(collection(db, 'supervisor_operacoes'), where('ownerId', '==', ownerId));
+  const supQuery = query(collection(db, 'supervisores'), limit(1000));
+  const opQuery = query(collection(db, 'supervisor_operacoes'), limit(2000));
 
   const unsubSup = onSnapshot(
     supQuery,
@@ -608,7 +604,7 @@ export function mergeSupervisoresAndOperacoes(
 }
 
 // ============================================================================
-// Initial Migration from Local Cache to Firestore (Only when Cloud is Empty)
+// Initial Migration from Local Cache to Firestore (Only when Shared Cloud is Empty)
 // ============================================================================
 export async function seedCloudFromLocalIfEmpty(
   ownerId: string,
@@ -619,36 +615,41 @@ export async function seedCloudFromLocalIfEmpty(
 ): Promise<void> {
   try {
     const [efSnap, ferSnap, dispSnap, supSnap] = await Promise.all([
-      getDocs(query(collection(db, 'efetivo'), where('ownerId', '==', ownerId))),
-      getDocs(query(collection(db, 'ferias'), where('ownerId', '==', ownerId))),
-      getDocs(query(collection(db, 'dispensas'), where('ownerId', '==', ownerId))),
-      getDocs(query(collection(db, 'supervisores'), where('ownerId', '==', ownerId))),
+      getDocs(query(collection(db, 'efetivo'), limit(1))),
+      getDocs(query(collection(db, 'ferias'), limit(1))),
+      getDocs(query(collection(db, 'dispensas'), limit(1))),
+      getDocs(query(collection(db, 'supervisores'), limit(1))),
     ]);
+
+    // Se já existem dados compartilhados no banco do batalhão, nunca sobrescreve nem semeia dados locais
+    if (!efSnap.empty || !ferSnap.empty || !dispSnap.empty || !supSnap.empty) {
+      return;
+    }
 
     const ops: ((batch: ReturnType<typeof writeBatch>) => void)[] = [];
 
-    if (efSnap.empty && localEfetivo.length > 0) {
+    if (localEfetivo.length > 0) {
       localEfetivo.forEach((m, idx) => {
         const docId = makeOwnedDocId(ownerId, m.id || `PM-${idx + 1}`, 'PM');
         ops.push((b) => b.set(doc(db, 'efetivo', docId), buildEfetivoPayload(ownerId, m, true)));
       });
     }
 
-    if (ferSnap.empty && localFerias.length > 0) {
+    if (localFerias.length > 0) {
       localFerias.forEach((f, idx) => {
         const docId = makeOwnedDocId(ownerId, f.id || `FERIAS-${idx + 1}`, 'FERIAS');
         ops.push((b) => b.set(doc(db, 'ferias', docId), buildFeriasPayload(ownerId, f, true)));
       });
     }
 
-    if (dispSnap.empty && localDispensas.length > 0) {
+    if (localDispensas.length > 0) {
       localDispensas.forEach((d, idx) => {
         const docId = makeOwnedDocId(ownerId, d.id || `DISP-${idx + 1}`, 'DISP');
         ops.push((b) => b.set(doc(db, 'dispensas', docId), buildDispensaPayload(ownerId, d, true)));
       });
     }
 
-    if (supSnap.empty && localSupervisores.length > 0) {
+    if (localSupervisores.length > 0) {
       localSupervisores.forEach((s, idx) => {
         const supId = makeOwnedDocId(ownerId, s.id || `SUP-${idx + 1}`, 'SUP');
         ops.push((b) => b.set(doc(db, 'supervisores', supId), buildSupervisorPayload(ownerId, s, true)));
@@ -768,16 +769,25 @@ export async function fsReplaceEfetivo(
   newList: EfetivoMilitar[]
 ): Promise<void> {
   try {
+    const existingSnap = await getDocs(query(collection(db, 'efetivo'), limit(2000)));
+    const existingIds = new Set(existingSnap.docs.map((d) => d.id));
     const ops: ((batch: ReturnType<typeof writeBatch>) => void)[] = [];
     const newIdSet = new Set<string>();
 
     newList.forEach((m, idx) => {
-      const docId = makeOwnedDocId(ownerId, m.id || `PM-${idx + 1}-${Date.now()}`, 'PM');
+      const existingId = m.id && existingIds.has(m.id) ? m.id : null;
+      const docId = existingId || makeOwnedDocId(ownerId, m.id || `PM-${idx + 1}-${Date.now()}`, 'PM');
       newIdSet.add(docId);
-      ops.push((b) => b.set(doc(db, 'efetivo', docId), buildEfetivoPayload(ownerId, m, true)));
+
+      if (existingIds.has(docId)) {
+        ops.push((b) => b.update(doc(db, 'efetivo', docId), buildEfetivoPayload(ownerId, m, false)));
+      } else {
+        ops.push((b) => b.set(doc(db, 'efetivo', docId), buildEfetivoPayload(ownerId, m, true)));
+      }
     });
 
-    currentIds.forEach((oldId) => {
+    const idsToCheck = new Set([...currentIds, ...existingIds]);
+    idsToCheck.forEach((oldId) => {
       if (!newIdSet.has(oldId)) {
         ops.push((b) => b.delete(doc(db, 'efetivo', oldId)));
       }
@@ -794,13 +804,12 @@ export async function fsUpsertEfetivoBatch(
   list: EfetivoMilitar[]
 ): Promise<void> {
   try {
-    const existingSnap = await getDocs(
-      query(collection(db, 'efetivo'), where('ownerId', '==', ownerId))
-    );
+    const existingSnap = await getDocs(query(collection(db, 'efetivo'), limit(2000)));
     const existingIds = new Set(existingSnap.docs.map((d) => d.id));
 
     const ops: ((batch: ReturnType<typeof writeBatch>) => void)[] = list.map((m, idx) => {
-      const docId = makeOwnedDocId(ownerId, m.id || `PM-${idx + 1}-${Date.now()}`, 'PM');
+      const existingId = m.id && existingIds.has(m.id) ? m.id : null;
+      const docId = existingId || makeOwnedDocId(ownerId, m.id || `PM-${idx + 1}-${Date.now()}`, 'PM');
       if (existingIds.has(docId)) {
         return (b) => b.update(doc(db, 'efetivo', docId), buildEfetivoPayload(ownerId, m, false));
       }
@@ -886,16 +895,27 @@ export async function fsReplaceFerias(
   newList: PrevisaoFerias[]
 ): Promise<void> {
   try {
+    const existingSnap = await getDocs(query(collection(db, 'ferias'), limit(2000)));
+    const existingById = new Map(existingSnap.docs.map((d) => [d.id, d.data()]));
     const ops: ((batch: ReturnType<typeof writeBatch>) => void)[] = [];
     const newIdSet = new Set<string>();
 
     newList.forEach((f, idx) => {
-      const docId = makeOwnedDocId(ownerId, f.id || `FERIAS-${idx + 1}-${Date.now()}`, 'FERIAS');
-      newIdSet.add(docId);
-      ops.push((b) => b.set(doc(db, 'ferias', docId), buildFeriasPayload(ownerId, f, true)));
+      const existingId = f.id && existingById.has(f.id) ? f.id : null;
+      const existingRaw = existingId ? existingById.get(existingId) : null;
+
+      if (existingId && existingRaw?.situacao !== 'Concluída') {
+        newIdSet.add(existingId);
+        ops.push((b) => b.update(doc(db, 'ferias', existingId), buildFeriasPayload(ownerId, f, false)));
+      } else {
+        const docId = makeOwnedDocId(ownerId, `FERIAS-${idx + 1}-${Date.now()}-${Math.floor(Math.random() * 1000)}`, 'FERIAS');
+        newIdSet.add(docId);
+        ops.push((b) => b.set(doc(db, 'ferias', docId), buildFeriasPayload(ownerId, f, true)));
+      }
     });
 
-    currentIds.forEach((oldId) => {
+    const idsToCheck = new Set([...currentIds, ...existingById.keys()]);
+    idsToCheck.forEach((oldId) => {
       if (!newIdSet.has(oldId)) {
         ops.push((b) => b.delete(doc(db, 'ferias', oldId)));
       }
@@ -908,7 +928,7 @@ export async function fsReplaceFerias(
 }
 
 export async function migrateFeriasTo2027IfNeeded(ownerId: string): Promise<number> {
-  const migrationKey = `ferias_migrated_2027_v1_${ownerId}`;
+  const migrationKey = 'ferias_migrated_2027_shared_v1';
   try {
     if (localStorage.getItem(migrationKey) === 'done') {
       return 0;
@@ -918,9 +938,7 @@ export async function migrateFeriasTo2027IfNeeded(ownerId: string): Promise<numb
   }
 
   try {
-    const feriasSnap = await getDocs(
-      query(collection(db, 'ferias'), where('ownerId', '==', ownerId))
-    );
+    const feriasSnap = await getDocs(query(collection(db, 'ferias'), limit(2000)));
 
     const toMigrate = feriasSnap.docs.filter((d) => {
       const raw = d.data();
@@ -1001,9 +1019,7 @@ export async function migrateFeriasTo2027IfNeeded(ownerId: string): Promise<numb
 
     // Clear stale 'Férias' status on Efetivo if caused by 2026 December / Em Gozo vacation records
     if (affectedMatriculas.size > 0) {
-      const efetivoSnap = await getDocs(
-        query(collection(db, 'efetivo'), where('ownerId', '==', ownerId))
-      );
+      const efetivoSnap = await getDocs(query(collection(db, 'efetivo'), limit(2000)));
       efetivoSnap.docs.forEach((d) => {
         const raw = d.data();
         const mat = String(raw.matricula || '').trim();
@@ -1345,16 +1361,25 @@ function serializeSoldierService(ownerId: string, s: SoldierService, isCreate: b
   return payload;
 }
 
+function normalizeExtrasSoldierKey(name: string): string {
+  return (name || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toUpperCase()
+    .trim()
+    .replace(/\s+/g, ' ');
+}
+
 export function subscribeExtrasRegistros(
-  ownerId: string,
   onData: (items: SoldierService[]) => void
 ): Unsubscribe {
   const path = 'extras_registros';
-  const q = query(collection(db, path), where('ownerId', '==', ownerId));
+  const q = query(collection(db, path), limit(2000));
   return onSnapshot(
     q,
     (snapshot) => {
-      const parsed: SoldierService[] = snapshot.docs.map((d) => {
+      const byName = new Map<string, SoldierService>();
+      snapshot.docs.forEach((d) => {
         const raw = d.data();
         const historyEntries: string[] = Array.isArray(raw.historyEntries) ? raw.historyEntries : [];
         const futureEntries: string[] = Array.isArray(raw.futureEntries) ? raw.futureEntries : [];
@@ -1392,16 +1417,53 @@ export function subscribeExtrasRegistros(
           .filter((dt) => !Number.isNaN(dt.getTime()));
 
         const lastService = raw.lastServiceIso ? new Date(raw.lastServiceIso) : null;
-
-        return {
+        const parsedItem: SoldierService = {
           name: raw.name || '',
           lastService: lastService && !Number.isNaN(lastService.getTime()) ? lastService : null,
           history,
           allServices,
           futureExtras,
         };
+
+        const key = normalizeExtrasSoldierKey(parsedItem.name);
+        if (!key) return;
+        const existing = byName.get(key);
+        if (!existing) {
+          byName.set(key, parsedItem);
+        } else {
+          const allD = [...existing.allServices];
+          parsedItem.allServices.forEach((dt) => {
+            if (!allD.some((x) => x.getTime() === dt.getTime())) allD.push(dt);
+          });
+          allD.sort((a, b) => a.getTime() - b.getTime());
+
+          const mergedHistory = [...existing.history];
+          parsedItem.history.forEach((h) => {
+            if (!mergedHistory.some((mh) => mh.original === h.original && mh.month === h.month && mh.day === h.day)) {
+              mergedHistory.push(h);
+            }
+          });
+
+          const mergedFuture = [...(existing.futureExtras || [])];
+          (parsedItem.futureExtras || []).forEach((f) => {
+            if (!mergedFuture.some((mf) => mf.original === f.original)) {
+              mergedFuture.push(f);
+            }
+          });
+
+          byName.set(key, {
+            ...existing,
+            allServices: allD,
+            lastService:
+              parsedItem.lastService && (!existing.lastService || parsedItem.lastService > existing.lastService)
+                ? parsedItem.lastService
+                : existing.lastService,
+            history: mergedHistory,
+            futureExtras: mergedFuture,
+          });
+        }
       });
-      onData(parsed);
+      onData(Array.from(byName.values()));
     },
     (error) => handleFirestoreError(error, OperationType.LIST, path)
   );
@@ -1413,15 +1475,23 @@ export async function fsSyncExtrasRegistros(
 ): Promise<void> {
   if (!soldiers || soldiers.length === 0) return;
   try {
-    const existingSnap = await getDocs(
-      query(collection(db, 'extras_registros'), where('ownerId', '==', ownerId))
-    );
+    const existingSnap = await getDocs(query(collection(db, 'extras_registros'), limit(2000)));
     const existingIds = new Set(existingSnap.docs.map((d) => d.id));
+    const existingByName = new Map<string, string>();
+    existingSnap.docs.forEach((d) => {
+      const nm = normalizeExtrasSoldierKey(String(d.data().name || ''));
+      if (nm && !existingByName.has(nm)) {
+        existingByName.set(nm, d.id);
+      }
+    });
+
     const seenIds = new Set<string>();
     const ops: ((batch: ReturnType<typeof writeBatch>) => void)[] = [];
 
     soldiers.forEach((s) => {
-      const docId = sanitizeDocId(`${ownerId.slice(0, 12)}-${s.name}`, 'EXT');
+      const cleanKey = normalizeExtrasSoldierKey(s.name);
+      const matchedId = existingByName.get(cleanKey);
+      const docId = matchedId || sanitizeDocId(`EXT-${s.name}`, 'EXT');
       if (seenIds.has(docId)) return;
       seenIds.add(docId);
 
@@ -1449,15 +1519,23 @@ export async function fsReplaceExtrasRegistros(
   soldiers: SoldierService[]
 ): Promise<void> {
   try {
-    const existingSnap = await getDocs(
-      query(collection(db, 'extras_registros'), where('ownerId', '==', ownerId))
-    );
+    const existingSnap = await getDocs(query(collection(db, 'extras_registros'), limit(2000)));
     const existingIds = new Set(existingSnap.docs.map((d) => d.id));
+    const existingByName = new Map<string, string>();
+    existingSnap.docs.forEach((d) => {
+      const nm = normalizeExtrasSoldierKey(String(d.data().name || ''));
+      if (nm && !existingByName.has(nm)) {
+        existingByName.set(nm, d.id);
+      }
+    });
+
     const newIdSet = new Set<string>();
     const ops: ((batch: ReturnType<typeof writeBatch>) => void)[] = [];
 
     soldiers.forEach((s) => {
-      const docId = sanitizeDocId(`${ownerId.slice(0, 12)}-${s.name}`, 'EXT');
+      const cleanKey = normalizeExtrasSoldierKey(s.name);
+      const matchedId = existingByName.get(cleanKey);
+      const docId = matchedId || sanitizeDocId(`EXT-${s.name}`, 'EXT');
       if (newIdSet.has(docId)) return;
       newIdSet.add(docId);
 
@@ -1593,22 +1671,31 @@ function quadroDocToMap(raw: Record<string, unknown>): QuadroVagasClassificacao 
   return mapped;
 }
 
+const SHARED_QUADRO_DOC_ID = 'SHARED-QUADRO-VAGAS';
+
 export function subscribeQuadroVagas(
-  ownerId: string,
   onData: (vagas: QuadroVagasClassificacao) => void
 ): Unsubscribe {
-  const docId = makeOwnedDocId(ownerId, 'QUADRO-VAGAS', 'QUADRO');
-  const path = `classificacao_quadros/${docId}`;
+  const path = 'classificacao_quadros';
+  const q = query(collection(db, path), limit(50));
   return onSnapshot(
-    doc(db, 'classificacao_quadros', docId),
+    q,
     (snap) => {
-      if (!snap.exists()) {
+      if (snap.empty) {
         onData({ ...DEFAULT_QUADRO_VAGAS });
         return;
       }
-      onData(quadroDocToMap(snap.data() as Record<string, unknown>));
+      const canonical = snap.docs.find((d) => d.id === SHARED_QUADRO_DOC_ID);
+      const targetDoc =
+        canonical ||
+        [...snap.docs].sort((a, b) => {
+          const aTime = a.data()?.updatedAt?.toMillis?.() ?? 0;
+          const bTime = b.data()?.updatedAt?.toMillis?.() ?? 0;
+          return bTime - aTime;
+        })[0];
+      onData(quadroDocToMap(targetDoc.data() as Record<string, unknown>));
     },
-    (error) => handleFirestoreError(error, OperationType.GET, path)
+    (error) => handleFirestoreError(error, OperationType.LIST, path)
   );
 }
 
@@ -1616,9 +1703,8 @@ export async function fsSaveQuadroVagas(
   ownerId: string,
   vagas: QuadroVagasClassificacao
 ): Promise<void> {
-  const docId = makeOwnedDocId(ownerId, 'QUADRO-VAGAS', 'QUADRO');
-  const path = `classificacao_quadros/${docId}`;
-  const ref = doc(db, 'classificacao_quadros', docId);
+  const path = `classificacao_quadros/${SHARED_QUADRO_DOC_ID}`;
+  const ref = doc(db, 'classificacao_quadros', SHARED_QUADRO_DOC_ID);
   try {
     const existingSnap = await getDoc(ref);
     const fields = {

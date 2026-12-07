@@ -1,7 +1,7 @@
 /**
  * Firestore Security Rules Test Specification (Dirty Dozen Verification)
  * Verifies that all 12 adversarial payloads fail with PERMISSION_DENIED
- * against the rules defined in firestore.rules.
+ * against the shared-battalion rules defined in firestore.rules.
  */
 
 export interface SecurityTestCase {
@@ -34,7 +34,7 @@ export const DIRTY_DOZEN_SECURITY_TESTS: SecurityTestCase[] = [
   },
   {
     id: 3,
-    name: 'Cross-tenant ownerId spoofing on create',
+    name: 'Creator ownerId spoofing on create',
     collectionPath: '/efetivo/PM-999',
     operation: 'create',
     auth: { uid: 'attacker_uid', email_verified: true },
@@ -90,7 +90,7 @@ export const DIRTY_DOZEN_SECURITY_TESTS: SecurityTestCase[] = [
     name: 'Immutable ownerId tampering on ferias update',
     collectionPath: '/ferias/FER-001',
     operation: 'update',
-    auth: { uid: 'user_1', email_verified: true },
+    auth: { uid: 'user_2', email_verified: true },
     payload: { ownerId: 'user_2', situacao: 'Em Gozo' },
     expectedResult: 'PERMISSION_DENIED',
   },
@@ -117,13 +117,13 @@ export const DIRTY_DOZEN_SECURITY_TESTS: SecurityTestCase[] = [
   },
   {
     id: 10,
-    name: 'Orphan operation referencing non-existent or foreign supervisorId',
+    name: 'Orphan operation referencing non-existent supervisorId',
     collectionPath: '/supervisor_operacoes/OP-001',
     operation: 'create',
     auth: { uid: 'user_1', email_verified: true },
     payload: {
       ownerId: 'user_1',
-      supervisorId: 'FOREIGN_SUP',
+      supervisorId: 'NON_EXISTENT_SUP',
       nomeOperacao: 'Operação Teste',
       data: '2026-12-01',
       criadoEm: '2026-12-01T00:00:00Z',
@@ -132,10 +132,10 @@ export const DIRTY_DOZEN_SECURITY_TESTS: SecurityTestCase[] = [
   },
   {
     id: 11,
-    name: 'Unfiltered list query across all dispensas without ownerId filter',
+    name: 'User without /users profile attempting to list dispensas',
     collectionPath: '/dispensas',
     operation: 'list',
-    auth: { uid: 'user_1', email_verified: true },
+    auth: { uid: 'orphan_user_no_profile', email_verified: true },
     expectedResult: 'PERMISSION_DENIED',
   },
   {

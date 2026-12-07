@@ -267,30 +267,30 @@ export default function App() {
 
         if (cancelled) return;
 
-        unsubEfetivo = subscribeEfetivo(user.uid, (items) => {
+        unsubEfetivo = subscribeEfetivo((items) => {
           setEfetivo(items);
           setMetrics(calculateDashboardMetrics(items));
           saveEfetivo(items);
           setCloudReady(true);
         });
 
-        unsubFerias = subscribeFerias(user.uid, (items) => {
+        unsubFerias = subscribeFerias((items) => {
           setFerias(items);
           savePrevisaoFerias(items);
         });
 
-        unsubDispensas = subscribeDispensas(user.uid, (items) => {
+        unsubDispensas = subscribeDispensas((items) => {
           setDispensas(items);
           saveDispensas(items);
         });
 
-        unsubSups = subscribeSupervisoresEOperacoes(user.uid, (supsRaw, opsRaw) => {
+        unsubSups = subscribeSupervisoresEOperacoes((supsRaw, opsRaw) => {
           const merged = mergeSupervisoresAndOperacoes(supsRaw, opsRaw);
           setSupervisores(merged);
           saveSupervisores(merged);
         });
 
-        unsubQuadroVagas = subscribeQuadroVagas(user.uid, (vagas) => {
+        unsubQuadroVagas = subscribeQuadroVagas((vagas) => {
           setQuadroVagas(vagas);
         });
       } catch (err: any) {
