@@ -171,7 +171,7 @@ export const ImportFeriasModal: React.FC<ImportFeriasModalProps> = ({
                 className="bg-white border border-emerald-300 text-emerald-950 text-xs font-bold rounded-lg px-2.5 py-1.5 focus:outline-none focus:ring-2 focus:ring-emerald-700"
               >
                 <option value={2025}>2025</option>
-                <option value={2026}>2026</option>
+                <option value={2026}>2026 (Dezembro)</option>
                 <option value={2027}>2027</option>
                 <option value={2028}>2028</option>
               </select>

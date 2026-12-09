@@ -155,6 +155,32 @@ export function isDescontadoOperacional(cat: CategoriaEscalaFerias): boolean {
   return cat !== 'Operacional';
 }
 
+interface MesSlot {
+  key: string;
+  ano: number;
+  mes: MesAno;
+  shortLabel: string;
+  chartLabel: string;
+  fullLabel: string;
+  is2026Dez?: boolean;
+}
+
+function normalizeMesAno(raw?: string): MesAno | null {
+  const lower = (raw || '').trim().toLowerCase();
+  if (!lower) return null;
+  const exact = MESES_DO_ANO.find((m) => m.toLowerCase() === lower);
+  if (exact) return exact;
+  const byPrefix = MESES_DO_ANO.find((m) =>
+    lower.startsWith(m.slice(0, 3).toLowerCase())
+  );
+  return byPrefix || null;
+}
+
+function getSlotKeyForFerias(f: PrevisaoFerias): string {
+  const mesNorm = normalizeMesAno(f.mesPrevisto) || f.mesPrevisto;
+  return `${f.ano}-${mesNorm}`;
+}
+
 interface GestaoFeriasProps {
   ferias: PrevisaoFerias[];
   efetivo: EfetivoMilitar[];
@@ -192,6 +218,7 @@ export const GestaoFerias: React.FC<GestaoFeriasProps> = ({
   const [formMatricula, setFormMatricula] = useState('');
   const [formNome, setFormNome] = useState('');
   const [formPosto, setFormPosto] = useState<PostoGraduacao>('Sd');
+  const [formAno, setFormAno] = useState<number>(DEFAULT_FERIAS_YEAR);
   const [formMes, setFormMes] = useState<MesAno>('Janeiro');
   const [formDias, setFormDias] = useState(30);
   const [formDataInicio, setFormDataInicio] = useState('');
@@ -204,69 +231,115 @@ export const GestaoFerias: React.FC<GestaoFeriasProps> = ({
   const currentMonthName = MESES_DO_ANO[currentMonthIndex];
   const currentYear = new Date().getFullYear();
 
+  const periodLabel =
+    selectedYear === 2027
+      ? 'Dez/2026 e 2027'
+      : selectedYear === 2026
+      ? 'Dezembro/2026'
+      : String(selectedYear);
+
+  // Slots ativos conforme o ano selecionado:
+  // - Em 2027 (padrão): exibe Dez/2026 + todos os 12 meses de 2027
+  // - Em 2026: exibe SOMENTE Dezembro de 2026 (sem os demais meses)
+  const activeSlots = useMemo<MesSlot[]>(() => {
+    const dez2026Slot: MesSlot = {
+      key: '2026-Dezembro',
+      ano: 2026,
+      mes: 'Dezembro',
+      shortLabel: 'Dez/26',
+      chartLabel: 'Dez/26',
+      fullLabel: 'Dezembro de 2026',
+      is2026Dez: true,
+    };
+
+    if (selectedYear === 2026) {
+      return [dez2026Slot];
+    }
+
+    const yearSlots: MesSlot[] = MESES_DO_ANO.map((m) => ({
+      key: `${selectedYear}-${m}`,
+      ano: selectedYear,
+      mes: m,
+      shortLabel: m.slice(0, 3),
+      chartLabel: m.slice(0, 3),
+      fullLabel: `${m} de ${selectedYear}`,
+    }));
+
+    if (selectedYear === 2027) {
+      return [dez2026Slot, ...yearSlots];
+    }
+
+    return yearSlots;
+  }, [selectedYear]);
+
+  const activeSlotMap = useMemo(() => {
+    const map = new Map<string, MesSlot>();
+    activeSlots.forEach((s) => map.set(s.key, s));
+    return map;
+  }, [activeSlots]);
+
+  const scopedFerias = useMemo(() => {
+    return ferias.filter((f) => activeSlotMap.has(getSlotKeyForFerias(f)));
+  }, [ferias, activeSlotMap]);
+
   // Quick stats
-  const totalAno = ferias.filter(f => f.ano === selectedYear).length;
-  
-  // Em Gozo Atualmente - apenas quando o ano selecionado é o ano vigente ou explicitamente marcada como Em Gozo
-  const emGozoCount = ferias.filter(f => {
-    if (f.ano !== selectedYear) return false;
-    const normMes = (f.mesPrevisto || '').toString().trim().toLowerCase();
+  const totalAno = scopedFerias.length;
+
+  // Em Gozo Atualmente - considera mês/ano vigente (Dezembro/2026) ou marcação explícita Em Gozo
+  const emGozoCount = scopedFerias.filter((f) => {
+    const mesNorm = normalizeMesAno(f.mesPrevisto);
     const isCurrentMonth =
-      selectedYear === currentYear &&
-      (normMes === currentMonthName.toLowerCase() ||
-        normMes.startsWith(currentMonthName.slice(0, 3).toLowerCase()));
+      f.ano === currentYear &&
+      mesNorm?.toLowerCase() === currentMonthName.toLowerCase() &&
+      f.situacao !== 'Concluída' &&
+      f.situacao !== 'Interrompida';
     return f.situacao === 'Em Gozo' || isCurrentMonth;
   }).length;
 
-  // "PREVISTAS PARA FRUIR": soma das férias previstas para os meses que faltam ser gozadas.
+  // "PREVISTAS PARA FRUIR": soma das férias previstas para os meses futuros (ex.: todo 2027).
   const previstasCount = useMemo(() => {
-    return ferias.filter(f => {
-      if (f.ano !== selectedYear) return false;
-      const monthIdx = MESES_DO_ANO.findIndex(m => 
-        m.toLowerCase() === (f.mesPrevisto || '').toString().trim().toLowerCase()
-      );
-      if (monthIdx === -1) return false;
-
-      if (selectedYear === currentYear) {
-        return monthIdx > currentMonthIndex;
-      } else if (selectedYear > currentYear) {
-        return f.situacao !== 'Concluída' && f.situacao !== 'Interrompida' && f.situacao !== 'Em Gozo';
-      } else {
+    return scopedFerias.filter((f) => {
+      if (f.situacao === 'Concluída' || f.situacao === 'Interrompida' || f.situacao === 'Em Gozo') {
         return false;
       }
+      const mesNorm = normalizeMesAno(f.mesPrevisto);
+      const monthIdx = mesNorm ? MESES_DO_ANO.indexOf(mesNorm) : -1;
+      if (monthIdx === -1) return false;
+
+      if (f.ano > currentYear) return true;
+      if (f.ano === currentYear) return monthIdx > currentMonthIndex;
+      return false;
     }).length;
-  }, [ferias, selectedYear, currentYear, currentMonthIndex]);
+  }, [scopedFerias, currentYear, currentMonthIndex]);
 
   // Férias Concluídas
   const concluidasCount = useMemo(() => {
-    return ferias.filter(f => {
-      if (f.ano !== selectedYear) return false;
+    return scopedFerias.filter((f) => {
       if (f.situacao === 'Concluída') return true;
-      const monthIdx = MESES_DO_ANO.findIndex(m => 
-        m.toLowerCase() === (f.mesPrevisto || '').toString().trim().toLowerCase()
-      );
+      const mesNorm = normalizeMesAno(f.mesPrevisto);
+      const monthIdx = mesNorm ? MESES_DO_ANO.indexOf(mesNorm) : -1;
       if (monthIdx === -1) return false;
 
-      if (selectedYear < currentYear) return true;
-      if (selectedYear === currentYear) {
+      if (f.ano < currentYear) return true;
+      if (f.ano === currentYear) {
         return monthIdx < currentMonthIndex && f.situacao !== 'Em Gozo';
       }
       return false;
     }).length;
-  }, [ferias, selectedYear, currentYear, currentMonthIndex]);
+  }, [scopedFerias, currentYear, currentMonthIndex]);
 
-  // Estatísticas de Férias por Mês: Levantamento total e dedução de Administrativo, P2, Oficiais e À Disposição
+  // Estatísticas de Férias por Slot (Mês/Ano): Levantamento total e dedução de Administrativo, P2, Oficiais e À Disposição
   const monthlyOperationalStats = useMemo(() => {
-    const stats: Record<string, { 
-      total: number; 
+    const stats: Record<string, {
+      total: number;
       operacional: number;
-      descontados: number; 
-      impactoOperacional: number; 
+      descontados: number;
+      impactoOperacional: number;
       porCategoria: Record<CategoriaDesconto, number>;
     }> = {};
 
-    MESES_DO_ANO.forEach(m => {
-      stats[m] = {
+    activeSlots.forEach((slot) => {
+      stats[slot.key] = {
         total: 0,
         operacional: 0,
         descontados: 0,
@@ -275,36 +348,35 @@ export const GestaoFerias: React.FC<GestaoFeriasProps> = ({
           'Administrativo': 0,
           'P2': 0,
           'Oficiais': 0,
-          'À Disposição': 0
-        }
+          'À Disposição': 0,
+        },
       };
     });
 
-    ferias.forEach(f => {
-      if (f.ano !== selectedYear) return;
-      const m = f.mesPrevisto;
-      if (!stats[m]) return;
+    scopedFerias.forEach((f) => {
+      const slotKey = getSlotKeyForFerias(f);
+      if (!stats[slotKey]) return;
 
-      stats[m].total++;
+      stats[slotKey].total++;
       const cat = getMilitarCategoria(f);
       if (cat === 'Operacional') {
-        stats[m].operacional++;
+        stats[slotKey].operacional++;
       } else {
-        stats[m].descontados++;
-        stats[m].porCategoria[cat] = (stats[m].porCategoria[cat] || 0) + 1;
+        stats[slotKey].descontados++;
+        stats[slotKey].porCategoria[cat] = (stats[slotKey].porCategoria[cat] || 0) + 1;
       }
     });
 
-    MESES_DO_ANO.forEach(m => {
-      stats[m].impactoOperacional = stats[m].operacional;
+    activeSlots.forEach((slot) => {
+      stats[slot.key].impactoOperacional = stats[slot.key].operacional;
     });
 
     return stats;
-  }, [ferias, selectedYear]);
+  }, [scopedFerias, activeSlots]);
 
   // Estatísticas consolidadas do filtro de mês selecionado
   const currentSelectedStats = useMemo(() => {
-    if (selectedMonth === 'TODOS') {
+    if (selectedMonth === 'TODOS' || !activeSlotMap.has(selectedMonth)) {
       let total = 0;
       let operacional = 0;
       let descontados = 0;
@@ -312,7 +384,7 @@ export const GestaoFerias: React.FC<GestaoFeriasProps> = ({
         'Administrativo': 0,
         'P2': 0,
         'Oficiais': 0,
-        'À Disposição': 0
+        'À Disposição': 0,
       };
 
       (Object.values(monthlyOperationalStats) as Array<{
@@ -321,7 +393,7 @@ export const GestaoFerias: React.FC<GestaoFeriasProps> = ({
         descontados: number;
         impactoOperacional: number;
         porCategoria: Record<CategoriaDesconto, number>;
-      }>).forEach(s => {
+      }>).forEach((s) => {
         total += s.total;
         operacional += s.operacional;
         descontados += s.descontados;
@@ -332,16 +404,23 @@ export const GestaoFerias: React.FC<GestaoFeriasProps> = ({
       });
 
       return {
-        monthLabel: 'Todos os Meses',
+        monthLabel:
+          selectedYear === 2027
+            ? 'Dez/2026 e 2027 (Todos)'
+            : selectedYear === 2026
+            ? 'Dezembro de 2026'
+            : 'Todos os Meses',
+        shortBadge: selectedYear === 2027 ? 'Período' : 'Ano',
         isAll: true,
         total,
         operacional,
         descontados,
         impactoOperacional: operacional,
-        porCategoria
+        porCategoria,
       };
     }
 
+    const slot = activeSlotMap.get(selectedMonth)!;
     const s = monthlyOperationalStats[selectedMonth] || {
       total: 0,
       operacional: 0,
@@ -351,60 +430,66 @@ export const GestaoFerias: React.FC<GestaoFeriasProps> = ({
         'Administrativo': 0,
         'P2': 0,
         'Oficiais': 0,
-        'À Disposição': 0
-      }
+        'À Disposição': 0,
+      },
     };
 
     return {
-      monthLabel: selectedMonth,
+      monthLabel: slot.fullLabel,
+      shortBadge: slot.shortLabel,
       isAll: false,
       total: s.total,
       operacional: s.operacional,
       descontados: s.descontados,
       impactoOperacional: s.operacional,
-      porCategoria: s.porCategoria
+      porCategoria: s.porCategoria,
     };
-  }, [selectedMonth, monthlyOperationalStats]);
+  }, [selectedMonth, selectedYear, activeSlotMap, monthlyOperationalStats]);
 
-  // Meses restantes ou ano completo para o gráfico de barras
-  const mesesParaGrafico = useMemo(() => {
-    if (selectedYear > currentYear) {
-      return MESES_DO_ANO;
-    } else if (selectedYear === currentYear) {
-      if (chartViewMode === 'restantes') {
-        return MESES_DO_ANO.slice(currentMonthIndex);
-      }
-      return MESES_DO_ANO;
-    } else {
-      return MESES_DO_ANO;
+  // Slots exibidos no gráfico de barras
+  const slotsParaGrafico = useMemo(() => {
+    if (chartViewMode === 'todos') {
+      return activeSlots;
     }
-  }, [selectedYear, currentYear, currentMonthIndex, chartViewMode]);
+    return activeSlots.filter((slot) => {
+      if (slot.ano > currentYear) return true;
+      if (slot.ano === currentYear) {
+        const idx = MESES_DO_ANO.indexOf(slot.mes);
+        return idx >= currentMonthIndex;
+      }
+      return false;
+    });
+  }, [activeSlots, currentYear, currentMonthIndex, chartViewMode]);
 
   // Dados para o Gráfico de Impacto Operacional
   const dadosGraficoImpacto = useMemo(() => {
-    return mesesParaGrafico.map(mes => {
-      const s = monthlyOperationalStats[mes] || {
+    return slotsParaGrafico.map((slot) => {
+      const s = monthlyOperationalStats[slot.key] || {
         total: 0,
         operacional: 0,
         descontados: 0,
         impactoOperacional: 0,
-        porCategoria: { 'Administrativo': 0, 'P2': 0, 'Oficiais': 0, 'À Disposição': 0 }
+        porCategoria: { 'Administrativo': 0, 'P2': 0, 'Oficiais': 0, 'À Disposição': 0 },
       };
 
-      const mesIdx = MESES_DO_ANO.indexOf(mes as MesAno);
-      const isMesAtual = selectedYear === currentYear && mesIdx === currentMonthIndex;
+      const mesIdx = MESES_DO_ANO.indexOf(slot.mes);
+      const isMesAtual = slot.ano === currentYear && mesIdx === currentMonthIndex;
 
       return {
-        mes,
-        mesCurto: mes.slice(0, 3),
+        slotKey: slot.key,
+        mes: slot.chartLabel,
+        mesNome: slot.mes,
+        ano: slot.ano,
+        fullLabel: slot.fullLabel,
+        mesCurto: slot.shortLabel,
         impactoOperacional: s.impactoOperacional,
         total: s.total,
         descontados: s.descontados,
         isMesAtual,
-        porCategoria: s.porCategoria
+        porCategoria: s.porCategoria,
       };
     });
-  }, [mesesParaGrafico, monthlyOperationalStats, selectedYear, currentYear, currentMonthIndex]);
+  }, [slotsParaGrafico, monthlyOperationalStats, currentYear, currentMonthIndex]);
 
   // Indicadores consolidados dos meses exibidos no gráfico
   const kpisMesesRestantes = useMemo(() => {
@@ -414,19 +499,19 @@ export const GestaoFerias: React.FC<GestaoFeriasProps> = ({
     let maxImpacto = -1;
     let mesPico = '';
 
-    dadosGraficoImpacto.forEach(d => {
+    dadosGraficoImpacto.forEach((d) => {
       totalImpacto += d.impactoOperacional;
       totalDescontados += d.descontados;
       totalGeral += d.total;
 
       if (d.impactoOperacional > maxImpacto) {
         maxImpacto = d.impactoOperacional;
-        mesPico = d.mes;
+        mesPico = d.fullLabel;
       }
     });
 
-    const mediaPorMes = dadosGraficoImpacto.length > 0 
-      ? Math.round((totalImpacto / dadosGraficoImpacto.length) * 10) / 10 
+    const mediaPorMes = dadosGraficoImpacto.length > 0
+      ? Math.round((totalImpacto / dadosGraficoImpacto.length) * 10) / 10
       : 0;
 
     return {
@@ -435,19 +520,20 @@ export const GestaoFerias: React.FC<GestaoFeriasProps> = ({
       totalGeral,
       mediaPorMes,
       mesPico: mesPico || 'Nenhum',
-      maxImpacto: maxImpacto > 0 ? maxImpacto : 0
+      maxImpacto: maxImpacto > 0 ? maxImpacto : 0,
     };
   }, [dadosGraficoImpacto]);
 
-  // Férias elegíveis pelo filtro de Ano, Mês e Status
+  // Férias elegíveis pelo filtro de Ano/Slot, Mês e Status
   const baseMonthFerias = useMemo(() => {
-    return ferias.filter(item => {
-      if (item.ano !== selectedYear) return false;
-      if (selectedMonth !== 'TODOS' && item.mesPrevisto !== selectedMonth) return false;
+    return scopedFerias.filter((item) => {
+      if (selectedMonth !== 'TODOS' && activeSlotMap.has(selectedMonth)) {
+        if (getSlotKeyForFerias(item) !== selectedMonth) return false;
+      }
       if (selectedStatus !== 'TODOS' && item.situacao !== selectedStatus) return false;
       return true;
     });
-  }, [ferias, selectedYear, selectedMonth, selectedStatus]);
+  }, [scopedFerias, activeSlotMap, selectedMonth, selectedStatus]);
 
   // Contagens para os botões de alternância da visualização
   const countOperacionaisFiltro = useMemo(() => {
@@ -509,11 +595,26 @@ export const GestaoFerias: React.FC<GestaoFeriasProps> = ({
     setFormMatricula('');
     setFormNome('');
     setFormPosto('Sd');
-    setFormMes(selectedYear > currentYear ? 'Janeiro' : (currentMonthName as MesAno || 'Janeiro'));
+    const selectedSlot = selectedMonth !== 'TODOS' ? activeSlotMap.get(selectedMonth) : undefined;
+    const defaultAno = selectedSlot ? selectedSlot.ano : selectedYear;
+    const defaultMes: MesAno =
+      selectedSlot
+        ? selectedSlot.mes
+        : defaultAno === 2026
+        ? 'Dezembro'
+        : defaultAno > currentYear
+        ? 'Janeiro'
+        : (currentMonthName as MesAno) || 'Janeiro';
+    setFormAno(defaultAno);
+    setFormMes(defaultMes);
     setFormDias(30);
     setFormDataInicio('');
     setFormDataFim('');
-    setFormSituacao('Prevista');
+    setFormSituacao(
+      defaultAno === currentYear && defaultMes.toLowerCase() === currentMonthName.toLowerCase()
+        ? 'Em Gozo'
+        : 'Prevista'
+    );
     setFormCategoria('Operacional');
     setFormObs('');
     setIsAddModalOpen(true);
@@ -524,7 +625,8 @@ export const GestaoFerias: React.FC<GestaoFeriasProps> = ({
     setFormMatricula(item.matricula);
     setFormNome(item.nome);
     setFormPosto(item.posto);
-    setFormMes(item.mesPrevisto as MesAno);
+    setFormAno(item.ano);
+    setFormMes(normalizeMesAno(item.mesPrevisto) || 'Dezembro');
     setFormDias(item.periodoDias || 30);
     setFormDataInicio(item.dataInicio || '');
     setFormDataFim(item.dataFim || '');
@@ -561,28 +663,29 @@ export const GestaoFerias: React.FC<GestaoFeriasProps> = ({
   const handleSaveForm = (e: React.FormEvent) => {
     e.preventDefault();
     if (!formNome.trim()) return;
+    const effectiveMes: MesAno = formAno === 2026 ? 'Dezembro' : formMes;
 
     if (editingItem) {
       onUpdateFerias(editingItem.id, {
         matricula: formMatricula,
         nome: formNome,
         posto: formPosto,
-        mesPrevisto: formMes,
+        mesPrevisto: effectiveMes,
         periodoDias: formDias,
         dataInicio: formDataInicio || undefined,
         dataFim: formDataFim || undefined,
         situacao: formSituacao,
         categoria: formCategoria,
         observacao: formObs || undefined,
-        ano: selectedYear
+        ano: formAno
       });
     } else {
       onAddFerias({
         matricula: formMatricula || `PM-${Math.floor(1000 + Math.random() * 9000)}`,
         nome: formNome,
         posto: formPosto,
-        ano: selectedYear,
-        mesPrevisto: formMes,
+        ano: formAno,
+        mesPrevisto: effectiveMes,
         periodoDias: formDias,
         dataInicio: formDataInicio || undefined,
         dataFim: formDataFim || undefined,
@@ -641,16 +744,17 @@ export const GestaoFerias: React.FC<GestaoFeriasProps> = ({
 
     const ws = XLSX.utils.json_to_sheet(data);
     const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, ws, `Ferias_${selectedYear}`);
-    XLSX.writeFile(wb, `Plano_Ferias_${selectedYear}_4BPM.xlsx`);
+    const safePeriod = periodLabel.replace(/[^a-zA-Z0-9_-]+/g, '_');
+    XLSX.utils.book_append_sheet(wb, ws, `Ferias_${safePeriod}`.slice(0, 31));
+    XLSX.writeFile(wb, `Plano_Ferias_${safePeriod}_4BPM.xlsx`);
   };
 
   // Export to PDF
   const handleExportPdf = async () => {
     await generateRelatorioFeriasPdf(
       filteredFerias,
-      selectedYear,
-      selectedMonth,
+      periodLabel,
+      selectedMonth === 'TODOS' ? 'TODOS' : currentSelectedStats.monthLabel,
       currentSelectedStats.impactoOperacional,
       currentSelectedStats.descontados,
       getMilitarCategoria
@@ -720,7 +824,7 @@ export const GestaoFerias: React.FC<GestaoFeriasProps> = ({
           <span className="text-xs font-medium text-slate-500 block">Total Geral Agendado</span>
           <div className="mt-1 flex items-baseline gap-2">
             <span className="text-2xl font-extrabold text-slate-900 tabular-nums">{totalAno}</span>
-            <span className="text-[11px] text-slate-400">ano {selectedYear}</span>
+            <span className="text-[11px] text-slate-400">{periodLabel}</span>
           </div>
         </div>
         <div className="bg-white rounded-2xl border border-slate-200/80 shadow-xs p-4">
@@ -728,7 +832,7 @@ export const GestaoFerias: React.FC<GestaoFeriasProps> = ({
           <div className="mt-1 flex items-baseline gap-2">
             <span className="text-2xl font-extrabold text-emerald-700 tabular-nums">{emGozoCount}</span>
             <span className="text-[11px] text-slate-400">
-              {selectedYear === currentYear ? currentMonthName : `${currentMonthName}/${currentYear}`}
+              {`${currentMonthName}/${currentYear}`}
             </span>
           </div>
         </div>
@@ -736,7 +840,7 @@ export const GestaoFerias: React.FC<GestaoFeriasProps> = ({
           <span className="text-xs font-medium text-slate-500 block">Previstas para Fruir</span>
           <div className="mt-1 flex items-baseline gap-2">
             <span className="text-2xl font-extrabold text-amber-600 tabular-nums">{previstasCount}</span>
-            <span className="text-[11px] text-slate-400">meses restantes</span>
+            <span className="text-[11px] text-slate-400">meses futuros</span>
           </div>
         </div>
         <div className="bg-white rounded-2xl border border-slate-200/80 shadow-xs p-4">
@@ -755,15 +859,15 @@ export const GestaoFerias: React.FC<GestaoFeriasProps> = ({
             <div className="flex items-center gap-2">
               <ShieldAlert size={18} className="text-amber-600" />
               <h3 className="text-sm font-bold text-ink uppercase tracking-wider">
-                Impacto Operacional nas Viaturas e Escalas de Rua ({selectedYear})
+                Impacto Operacional nas Viaturas e Escalas de Rua ({periodLabel})
               </h3>
             </div>
             <div className="flex items-center gap-2 mt-1 flex-wrap">
               <span className="text-xs text-ink/60 font-medium">
-                {chartViewMode === 'restantes' 
-                  ? selectedYear === currentYear
-                    ? `Meses restantes (${currentMonthName} a Dezembro)` 
-                    : `Ano ${selectedYear}`
+                {selectedYear === 2027
+                  ? 'Dezembro/2026 e todo o ano de 2027'
+                  : selectedYear === 2026
+                  ? 'Somente Dezembro de 2026'
                   : `Distribuição completa do ano ${selectedYear}`}
               </span>
               <span className="text-ink/40">•</span>
@@ -787,7 +891,7 @@ export const GestaoFerias: React.FC<GestaoFeriasProps> = ({
               }`}
             >
               <TrendingUp size={12} />
-              {selectedYear === currentYear ? 'Meses Restantes' : 'A Fruir'}
+              {selectedYear === currentYear ? 'Mês Atual' : 'A Fruir'}
             </button>
             <button
               onClick={() => setChartViewMode('todos')}
@@ -798,7 +902,7 @@ export const GestaoFerias: React.FC<GestaoFeriasProps> = ({
               }`}
             >
               <CalendarRange size={12} />
-              Ano Completo
+              Período Completo
             </button>
           </div>
         </div>
@@ -812,8 +916,8 @@ export const GestaoFerias: React.FC<GestaoFeriasProps> = ({
                 margin={{ top: 22, right: 10, left: -25, bottom: 0 }}
                 onClick={(e: any) => {
                   if (e && e.activePayload && e.activePayload[0]) {
-                    const mesClicado = e.activePayload[0].payload.mes;
-                    setSelectedMonth(mesClicado);
+                    const slotClicado = e.activePayload[0].payload.slotKey;
+                    setSelectedMonth(slotClicado);
                   }
                 }}
                 className="cursor-pointer"
@@ -823,7 +927,6 @@ export const GestaoFerias: React.FC<GestaoFeriasProps> = ({
                   dataKey="mes" 
                   stroke="#64748b" 
                   tick={{ fontSize: 11, fontWeight: 600 }}
-                  tickFormatter={(val: string) => val.slice(0, 3)}
                 />
                 <YAxis 
                   allowDecimals={false} 
@@ -831,13 +934,13 @@ export const GestaoFerias: React.FC<GestaoFeriasProps> = ({
                   tick={{ fontSize: 10, fontFamily: 'monospace' }} 
                 />
                 <Tooltip 
-                  content={({ active, payload, label }) => {
+                  content={({ active, payload }) => {
                     if (active && payload && payload.length) {
                       const data = payload[0].payload;
                       return (
                         <div className="bg-slate-900 text-white px-3 py-2.5 rounded-xl shadow-lg border border-slate-800 text-xs space-y-1.5 font-mono z-50 min-w-[200px]">
                           <div className="font-bold text-emerald-400 border-b border-slate-700 pb-1 flex items-center justify-between">
-                            <span>{label} / {selectedYear}</span>
+                            <span>{data.mesNome} / {data.ano}</span>
                             {data.isMesAtual && <span className="text-[9px] bg-emerald-800 text-white px-1.5 py-0.2 rounded">Mês Atual</span>}
                           </div>
                           <div className="text-white text-xs flex justify-between">
@@ -883,7 +986,7 @@ export const GestaoFerias: React.FC<GestaoFeriasProps> = ({
                   />
                   {dadosGraficoImpacto.map((entry) => (
                     <Cell 
-                      key={`cell-op-${entry.mes}`} 
+                      key={`cell-op-${entry.slotKey}`} 
                       fill={
                         entry.impactoOperacional === kpisMesesRestantes.maxImpacto && entry.impactoOperacional > 0
                           ? '#d97706' // Âmbar de destaque para mês pico
@@ -902,30 +1005,38 @@ export const GestaoFerias: React.FC<GestaoFeriasProps> = ({
 
       {/* Monthly Selector Grid - Click on month to filter */}
       <div className="bg-white p-5 rounded-2xl border border-line shadow-xs space-y-4">
-        <div className="flex items-center justify-between">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <CalendarRange size={18} className="text-emerald-800" />
             <h3 className="text-sm font-bold text-ink uppercase tracking-wider">
-              Distribuição Mensal de Férias ({selectedYear})
+              Distribuição Mensal de Férias ({periodLabel})
             </h3>
           </div>
           <div className="flex items-center gap-2">
-            <span className="text-xs text-ink/60 font-semibold">Ano:</span>
+            <span className="text-xs text-ink/60 font-semibold">Período:</span>
             <select
               value={selectedYear}
-              onChange={(e) => setSelectedYear(Number(e.target.value))}
-              className="bg-slate-100 border border-line text-ink text-xs font-bold rounded-lg px-2 py-1 focus:outline-none focus:ring-1 focus:ring-emerald-800"
+              onChange={(e) => {
+                setSelectedYear(Number(e.target.value));
+                setSelectedMonth('TODOS');
+              }}
+              className="bg-slate-100 border border-line text-ink text-xs font-bold rounded-lg px-2.5 py-1 focus:outline-none focus:ring-1 focus:ring-emerald-800 cursor-pointer"
             >
-              <option value={2025}>2025</option>
-              <option value={2026}>2026</option>
-              <option value={2027}>2027</option>
+              <option value={2027}>Dez/2026 + 2027</option>
+              <option value={2026}>2026 (Somente Dezembro)</option>
               <option value={2028}>2028</option>
             </select>
           </div>
         </div>
 
         {/* Months tabs */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-6 lg:grid-cols-13 gap-2">
+        <div
+          className={`grid gap-2 ${
+            selectedYear === 2026
+              ? 'grid-cols-2 sm:grid-cols-4 md:grid-cols-6'
+              : 'grid-cols-2 sm:grid-cols-4 md:grid-cols-7 xl:grid-cols-14'
+          }`}
+        >
           <button
             onClick={() => setSelectedMonth('TODOS')}
             className={`p-2.5 rounded-xl text-center border transition-all cursor-pointer flex flex-col items-center justify-center ${
@@ -943,31 +1054,47 @@ export const GestaoFerias: React.FC<GestaoFeriasProps> = ({
             </span>
           </button>
 
-          {MESES_DO_ANO.map(m => {
-            const stats = monthlyOperationalStats[m];
+          {activeSlots.map((slot) => {
+            const stats = monthlyOperationalStats[slot.key];
             const count = stats?.total || 0;
             const opImpact = stats?.impactoOperacional || 0;
-            const isSelected = selectedMonth === m;
+            const isSelected = selectedMonth === slot.key;
+            const isDez26 = Boolean(slot.is2026Dez);
             return (
               <button
-                key={m}
-                onClick={() => setSelectedMonth(m)}
+                key={slot.key}
+                onClick={() => setSelectedMonth(slot.key)}
+                title={slot.fullLabel}
                 className={`p-2 rounded-xl text-center border transition-all cursor-pointer flex flex-col items-center justify-center ${
                   isSelected
                     ? 'bg-[#0F2447] text-white border-[#0F2447] shadow-xs ring-2 ring-[#0F2447]/20'
+                    : isDez26
+                    ? 'bg-emerald-50/70 border-emerald-300 text-emerald-950 hover:bg-emerald-100/70'
                     : count > 0
                     ? 'bg-white border-slate-200 text-slate-800 hover:bg-slate-50'
                     : 'bg-slate-50 border-slate-200/60 text-slate-400 hover:bg-slate-100'
                 }`}
               >
                 <span className="text-[10px] font-bold uppercase tracking-tight truncate w-full">
-                  {m.slice(0, 3)}
+                  {slot.shortLabel}
                 </span>
-                <span className={`text-sm font-black font-mono mt-0.5 ${count > 0 ? 'text-[#0F2447]' : 'text-slate-300'} ${isSelected ? 'text-white' : ''}`}>
+                <span
+                  className={`text-sm font-black font-mono mt-0.5 ${
+                    isSelected
+                      ? 'text-white'
+                      : count > 0
+                      ? isDez26
+                        ? 'text-emerald-900'
+                        : 'text-[#0F2447]'
+                      : isDez26
+                      ? 'text-emerald-700/70'
+                      : 'text-slate-300'
+                  }`}
+                >
                   {count}
                 </span>
-                {count > 0 && (
-                  <span 
+                {count > 0 ? (
+                  <span
                     className={`text-[9px] font-mono font-bold px-1.5 py-0.5 rounded mt-0.5 ${
                       isSelected ? 'bg-amber-400 text-slate-950' : 'bg-amber-50 text-amber-800 border border-amber-200'
                     }`}
@@ -975,7 +1102,17 @@ export const GestaoFerias: React.FC<GestaoFeriasProps> = ({
                   >
                     {opImpact} op.
                   </span>
-                )}
+                ) : isDez26 ? (
+                  <span
+                    className={`text-[9px] font-mono font-bold px-1.5 py-0.5 rounded mt-0.5 ${
+                      isSelected
+                        ? 'bg-emerald-400 text-slate-950'
+                        : 'bg-emerald-100 text-emerald-800 border border-emerald-200'
+                    }`}
+                  >
+                    atual
+                  </span>
+                ) : null}
               </button>
             );
           })}
@@ -991,7 +1128,7 @@ export const GestaoFerias: React.FC<GestaoFeriasProps> = ({
                 <div className="flex items-center gap-2 flex-wrap">
                   <span className="px-2.5 py-0.5 rounded-lg bg-[#0F2447] text-white text-[11px] font-bold font-mono uppercase tracking-wider flex items-center gap-1.5">
                     <Calendar size={12} />
-                    {currentSelectedStats.isAll ? `Ano ${selectedYear} (Todos os Meses)` : `Mês de ${selectedMonth} de ${selectedYear}`}
+                    {currentSelectedStats.monthLabel}
                   </span>
                   {!currentSelectedStats.isAll && (
                     <span className="text-[11px] text-amber-700 font-mono font-bold">
@@ -1015,7 +1152,7 @@ export const GestaoFerias: React.FC<GestaoFeriasProps> = ({
                 {/* 1. Total Previsto no Mês */}
                 <div className="bg-white px-4 py-3 rounded-xl border border-slate-200 min-w-[125px] flex flex-col justify-between shadow-2xs">
                   <span className="text-[10px] uppercase font-mono font-bold text-slate-500 block">
-                    {currentSelectedStats.isAll ? 'Total Agendado Ano' : `Total Previsto (${selectedMonth.slice(0, 3)})`}
+                    {currentSelectedStats.isAll ? 'Total Agendado' : `Total Previsto (${currentSelectedStats.shortBadge})`}
                   </span>
                   <div className="text-2xl font-black font-mono text-slate-900 mt-1 tabular-nums">
                     {currentSelectedStats.total}
@@ -1209,7 +1346,7 @@ export const GestaoFerias: React.FC<GestaoFeriasProps> = ({
               Relação Nominal de Férias Previstas ({filteredFerias.length} militares)
             </h3>
             <div className="text-xs text-ink/50 mt-1 flex items-center gap-2 flex-wrap">
-              <span>{selectedMonth === 'TODOS' ? 'Exibindo todos os meses do ano' : `Filtrado por: ${selectedMonth} de ${selectedYear}`}</span>
+              <span>{selectedMonth === 'TODOS' ? `Exibindo todos os meses (${periodLabel})` : `Filtrado por: ${currentSelectedStats.monthLabel}`}</span>
               <span>•</span>
               <span className="text-amber-900 font-bold bg-amber-100/90 border border-amber-300 px-2 py-0.5 rounded text-[11px] font-mono flex items-center gap-1">
                 <ShieldAlert size={12} className="text-amber-700" />
@@ -1473,9 +1610,15 @@ export const GestaoFerias: React.FC<GestaoFeriasProps> = ({
                     </td>
 
                     <td className="py-3 px-4">
-                      <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-bold bg-emerald-50 text-emerald-900 border border-emerald-200">
-                        <Calendar size={12} className="text-emerald-700" />
-                        {item.mesPrevisto}
+                      <span
+                        className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-bold border ${
+                          item.ano === 2026
+                            ? 'bg-blue-50 text-blue-900 border-blue-200'
+                            : 'bg-emerald-50 text-emerald-900 border-emerald-200'
+                        }`}
+                      >
+                        <Calendar size={12} className={item.ano === 2026 ? 'text-blue-700' : 'text-emerald-700'} />
+                        {item.mesPrevisto}/{item.ano}
                       </span>
                     </td>
 
@@ -1670,14 +1813,23 @@ export const GestaoFerias: React.FC<GestaoFeriasProps> = ({
                 <div>
                   <label className="text-xs font-bold text-ink block mb-1">Mês Previsto:</label>
                   <select
-                    value={formMes}
+                    value={formAno === 2026 ? 'Dezembro' : formMes}
                     onChange={(e) => setFormMes(e.target.value as MesAno)}
                     className="w-full bg-slate-50 border border-line text-xs rounded-xl px-3 py-2 font-bold"
                   >
-                    {MESES_DO_ANO.map(m => (
-                      <option key={m} value={m}>{m}</option>
-                    ))}
+                    {formAno === 2026 ? (
+                      <option value="Dezembro">Dezembro</option>
+                    ) : (
+                      MESES_DO_ANO.map(m => (
+                        <option key={m} value={m}>{m}</option>
+                      ))
+                    )}
                   </select>
+                  {formAno === 2026 && (
+                    <span className="text-[10px] text-emerald-800 font-medium block mt-1">
+                      Em 2026 apenas Dezembro está habilitado.
+                    </span>
+                  )}
                 </div>
 
                 <div>
@@ -1710,12 +1862,21 @@ export const GestaoFerias: React.FC<GestaoFeriasProps> = ({
 
                 <div>
                   <label className="text-xs font-bold text-ink block mb-1">Ano:</label>
-                  <input
-                    type="number"
-                    value={selectedYear}
-                    disabled
-                    className="w-full bg-slate-100 border border-line text-xs rounded-xl px-3 py-2 font-mono text-ink/70"
-                  />
+                  <select
+                    value={formAno}
+                    onChange={(e) => {
+                      const nextYear = Number(e.target.value);
+                      setFormAno(nextYear);
+                      if (nextYear === 2026) {
+                        setFormMes('Dezembro');
+                      }
+                    }}
+                    className="w-full bg-slate-50 border border-line text-xs rounded-xl px-3 py-2 font-mono font-bold"
+                  >
+                    <option value={2026}>2026 (Dezembro)</option>
+                    <option value={2027}>2027</option>
+                    <option value={2028}>2028</option>
+                  </select>
                 </div>
               </div>
 

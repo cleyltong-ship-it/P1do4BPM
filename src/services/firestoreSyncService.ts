@@ -1085,6 +1085,10 @@ export async function migrateFeriasTo2027IfNeeded(ownerId: string): Promise<numb
     const toMigrate = feriasSnap.docs.filter((d) => {
       const raw = d.data();
       const anoNum = Number(raw.ano);
+      const rawMes = String(raw.mesPrevisto || '').trim().toLowerCase();
+      const isDezembro2026 =
+        anoNum === 2026 && (rawMes === 'dezembro' || rawMes.startsWith('dez'));
+      if (isDezembro2026) return false;
       return !anoNum || anoNum < 2027;
     });
 

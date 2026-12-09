@@ -1177,7 +1177,7 @@ export async function generateRelatorioEfetivoPdf(
 // ============================================================================
 export async function generateRelatorioFeriasPdf(
   feriasList: PrevisaoFerias[],
-  selectedYear: number,
+  selectedYear: number | string,
   selectedMonth: string,
   impactoOperacional: number,
   descontadosCount: number,
@@ -1185,24 +1185,25 @@ export async function generateRelatorioFeriasPdf(
 ): Promise<void> {
   const brasao = await loadBrasaoDataUrl();
   const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' }) as JsPdfWithAutoTable;
+  const yearLabel = String(selectedYear);
 
   const y = drawDocumentHeader(
     doc,
-    `RELATÓRIO DO PLANO DE FÉRIAS — ${selectedYear}`,
+    `RELATÓRIO DO PLANO DE FÉRIAS — ${yearLabel}`,
     `Filtro: ${selectedMonth === 'TODOS' ? 'Todos os Meses' : selectedMonth} • Total: ${feriasList.length} militares • Impacto Operacional: ${impactoOperacional} (Descontados: ${descontadosCount})`,
     brasao
   );
 
   autoTable(doc, {
     startY: y,
-    head: [['Nº', 'Mês', 'Posto', 'Nome Completo', 'Matrícula', 'Classificação', 'Impacto', 'Período', 'Situação']],
+    head: [['Nº', 'Mês / Ano', 'Posto', 'Nome Completo', 'Matrícula', 'Classificação', 'Impacto', 'Período', 'Situação']],
     body:
       feriasList.length > 0
         ? feriasList.map((f, i) => {
             const cat = getCategoria(f);
             return [
               String(i + 1),
-              f.mesPrevisto,
+              `${f.mesPrevisto}/${f.ano}`,
               f.posto,
               f.nome,
               f.matricula,
@@ -1219,8 +1220,9 @@ export async function generateRelatorioFeriasPdf(
     alternateRowStyles: { fillColor: LIGHT_BG_RGB },
   });
 
-  addPageFooters(doc, `Plano de Férias ${selectedYear}`);
-  doc.save(`Relatorio_Ferias_${selectedYear}_4BPM_${dateFileSuffix()}.pdf`);
+  addPageFooters(doc, `Plano de Férias ${yearLabel}`);
+  const safeYearFile = yearLabel.replace(/[^a-zA-Z0-9_-]+/g, '_');
+  doc.save(`Relatorio_Ferias_${safeYearFile}_4BPM_${dateFileSuffix()}.pdf`);
 }
 
 // ============================================================================
