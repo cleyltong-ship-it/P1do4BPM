@@ -135,7 +135,9 @@ export const Dashboard: React.FC<DashboardProps> = ({
           s.includes('especial') ||
           s.includes('curso') ||
           s.includes('missão') ||
-          s.includes('missao')) &&
+          s.includes('missao') ||
+          s.includes('decisão judicial') ||
+          s.includes('decisao judicial')) &&
         !s.includes('lts') &&
         (!mat || !licMatriculas.has(mat))
       ) {

@@ -554,7 +554,14 @@ export function calculateDashboardMetrics(efetivo: EfetivoMilitar[]): DashboardM
   const isOutroAfastamento = (situacao: string) => {
     if (!situacao) return false;
     const lower = situacao.toLowerCase();
-    return lower.includes('dispensa') || lower.includes('curso') || lower.includes('missão') || lower.includes('missao');
+    return (
+      lower.includes('dispensa') ||
+      lower.includes('curso') ||
+      lower.includes('missão') ||
+      lower.includes('missao') ||
+      lower.includes('decisão judicial') ||
+      lower.includes('decisao judicial')
+    );
   };
 
   const ltsCount = efetivo.filter(m => isLts(m.situacao)).length;

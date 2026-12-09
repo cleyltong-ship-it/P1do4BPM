@@ -45,7 +45,8 @@ const POSTOS_ESCALA_BATALHAO = [
 const SITUACOES_FORA_ESCALA = [
   'À Disposição',
   'LTS',
-  'Férias'
+  'Férias',
+  'Decisão Judicial'
 ];
 
 const COMMON_POSTS = [
@@ -233,11 +234,11 @@ export const ImportEscalaPdfModal: React.FC<ImportEscalaPdfModalProps> = ({
     );
 
     const escaladosCount = updated.filter(m => 
-      !['À Disposição', 'LTS', 'Férias', 'Folga'].includes(m.situacao)
+      !['À Disposição', 'LTS', 'Férias', 'Decisão Judicial', 'Folga'].includes(m.situacao)
     ).length;
 
     const aDisposicaoCount = updated.filter(m => m.situacao === 'À Disposição').length;
-    const afastadosCount = updated.filter(m => m.situacao === 'LTS' || m.situacao === 'Férias').length;
+    const afastadosCount = updated.filter(m => m.situacao === 'LTS' || m.situacao === 'Férias' || m.situacao === 'Decisão Judicial').length;
 
     const summary = `Escala aplicada: ${escaladosCount} militares escalados em seus postos, ${aDisposicaoCount} à disposição e ${afastadosCount} afastados. Total de militares: ${updated.length}.`;
     
@@ -248,9 +249,9 @@ export const ImportEscalaPdfModal: React.FC<ImportEscalaPdfModalProps> = ({
   // Preview soldiers list
   const previewRows = allSoldiersForPreview.map(m => {
     const currentAssignment = manualAssignments[m.id] || (
-      m.situacao === 'LTS' || m.situacao === 'Férias' ? m.situacao : unscaledDefault
+      m.situacao === 'LTS' || m.situacao === 'Férias' || m.situacao === 'Decisão Judicial' ? m.situacao : unscaledDefault
     );
-    const isScaled = !['À Disposição', 'LTS', 'Férias'].includes(currentAssignment);
+    const isScaled = !['À Disposição', 'LTS', 'Férias', 'Decisão Judicial'].includes(currentAssignment);
 
     return {
       militar: m,
@@ -574,7 +575,7 @@ export const ImportEscalaPdfModal: React.FC<ImportEscalaPdfModalProps> = ({
                       previewFilter === 'ESCALADOS' ? 'bg-white text-ink shadow-2xs' : 'text-ink/60'
                     }`}
                   >
-                    Escalados ({allSoldiersForPreview.filter(m => !['À Disposição', 'LTS', 'Férias'].includes(manualAssignments[m.id] || (m.situacao === 'LTS' || m.situacao === 'Férias' ? m.situacao : unscaledDefault))).length})
+                    Escalados ({allSoldiersForPreview.filter(m => !['À Disposição', 'LTS', 'Férias', 'Decisão Judicial'].includes(manualAssignments[m.id] || (m.situacao === 'LTS' || m.situacao === 'Férias' || m.situacao === 'Decisão Judicial' ? m.situacao : unscaledDefault))).length})
                   </button>
                   <button
                     type="button"
@@ -583,7 +584,7 @@ export const ImportEscalaPdfModal: React.FC<ImportEscalaPdfModalProps> = ({
                       previewFilter === 'NAO_ESCALADOS' ? 'bg-white text-ink shadow-2xs' : 'text-ink/60'
                     }`}
                   >
-                    Não Escalados ({allSoldiersForPreview.filter(m => ['À Disposição', 'LTS', 'Férias'].includes(manualAssignments[m.id] || (m.situacao === 'LTS' || m.situacao === 'Férias' ? m.situacao : unscaledDefault))).length})
+                    Não Escalados ({allSoldiersForPreview.filter(m => ['À Disposição', 'LTS', 'Férias', 'Decisão Judicial'].includes(manualAssignments[m.id] || (m.situacao === 'LTS' || m.situacao === 'Férias' || m.situacao === 'Decisão Judicial' ? m.situacao : unscaledDefault))).length})
                   </button>
                 </div>
 
@@ -643,6 +644,7 @@ export const ImportEscalaPdfModal: React.FC<ImportEscalaPdfModalProps> = ({
                             <option value="À Disposição">À Disposição</option>
                             <option value="LTS">LTS (Licença Saúde)</option>
                             <option value="Férias">Férias</option>
+                            <option value="Decisão Judicial">Decisão Judicial</option>
                           </optgroup>
                           <optgroup label="Postos na escala do Batalhão">
                             {/* If custom post detected in PDF, include it */}

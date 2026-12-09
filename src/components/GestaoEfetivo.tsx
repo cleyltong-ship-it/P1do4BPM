@@ -74,7 +74,8 @@ export const POSTOS_ESCALA_BATALHAO: string[] = [
 export const SITUACOES_FORA_ESCALA: string[] = [
   'À Disposição',
   'LTS',
-  'Férias'
+  'Férias',
+  'Decisão Judicial'
 ];
 
 export const COMMON_POSTS_LIST: string[] = [
@@ -117,7 +118,14 @@ export const GestaoEfetivo: React.FC<GestaoEfetivoProps> = ({
   const [newObservacao, setNewObservacao] = useState('');
   const [formError, setFormError] = useState<string | null>(null);
 
-  const isAfastado = (s: string) => ['férias', 'ferias', 'lts', 'dispensa'].some(t => (s || '').toLowerCase().includes(t));
+  const isDecisaoJudicial = (s: string) => {
+    const l = (s || '').toLowerCase();
+    return l.includes('decisão judicial') || l.includes('decisao judicial');
+  };
+  const isAfastado = (s: string) =>
+    ['férias', 'ferias', 'lts', 'dispensa', 'decisão judicial', 'decisao judicial'].some(t =>
+      (s || '').toLowerCase().includes(t)
+    );
   const isADisposicao = (s: string) => {
     const l = (s || '').toLowerCase();
     return l === 'à disposição' || l === 'a disposicao' || l === 'pronto' || l === 'folga';
@@ -128,13 +136,15 @@ export const GestaoEfetivo: React.FC<GestaoEfetivoProps> = ({
 
   const distributionData = useMemo(() => {
     const metrics = calculateDashboardMetrics(efetivo);
+    const decisaoJudicialCount = efetivo.filter((m) => isDecisaoJudicial(m.situacao)).length;
     const ltsDispensas = Math.max(
       0,
       efetivo.length -
         metrics.atividadeFimGeral -
         metrics.atividadeMeio -
         metrics.aDisposicaoCount -
-        metrics.feriasCount
+        metrics.feriasCount -
+        decisaoJudicialCount
     );
 
     return [
@@ -172,6 +182,13 @@ export const GestaoEfetivo: React.FC<GestaoEfetivoProps> = ({
         value: ltsDispensas,
         color: '#DC2626',
         filterValue: 'LTS',
+      },
+      {
+        key: 'judicial',
+        label: 'Decisão Judicial',
+        value: decisaoJudicialCount,
+        color: '#7C3AED',
+        filterValue: 'Decisão Judicial',
       },
     ];
   }, [efetivo]);
@@ -224,8 +241,9 @@ export const GestaoEfetivo: React.FC<GestaoEfetivoProps> = ({
       filterSituacao === 'NAO_ESCALADOS' ? !isEmEscala(m.situacao) :
       filterSituacao === 'AFASTADOS' ? isAfastado(m.situacao) :
       filterSituacao === 'À Disposição' ? isADisposicao(m.situacao) :
-      filterSituacao === 'LTS' ? (isAfastado(m.situacao) && !m.situacao.toLowerCase().includes('férias') && !m.situacao.toLowerCase().includes('ferias')) :
+      filterSituacao === 'LTS' ? (isAfastado(m.situacao) && !m.situacao.toLowerCase().includes('férias') && !m.situacao.toLowerCase().includes('ferias') && !isDecisaoJudicial(m.situacao)) :
       filterSituacao === 'Férias' ? (m.situacao.toLowerCase().includes('férias') || m.situacao.toLowerCase().includes('ferias')) :
+      filterSituacao === 'Decisão Judicial' ? isDecisaoJudicial(m.situacao) :
       m.situacao === filterSituacao;
 
     return matchesSearch && matchesSituacao;
@@ -472,7 +490,7 @@ export const GestaoEfetivo: React.FC<GestaoEfetivoProps> = ({
                 : 'border-slate-200/80 hover:border-slate-300'
             }`}
           >
-            <span className="text-amber-700 font-medium">Afastados (LTS/Férias)</span>
+            <span className="text-amber-700 font-medium">Afastados (LTS/Férias/Jud.)</span>
             <span className="font-extrabold font-mono text-amber-800 text-2xl tabular-nums mt-2">
               {efetivo.filter((m) => isAfastado(m.situacao)).length}
             </span>
@@ -604,11 +622,12 @@ export const GestaoEfetivo: React.FC<GestaoEfetivoProps> = ({
           >
             <option value="TODAS">Escala / Situação: Todas</option>
             <option value="ESCALADOS">★ Em Posto na Escala</option>
-            <option value="AFASTADOS">★ Afastados (LTS / Férias / Dispensas)</option>
+            <option value="AFASTADOS">★ Afastados (LTS / Férias / Dec. Judicial)</option>
             <optgroup label="Situação Fora da Escala">
               <option value="À Disposição">À Disposição (Disponíveis)</option>
               <option value="LTS">LTS / Dispensas Médicas</option>
               <option value="Férias">Férias</option>
+              <option value="Decisão Judicial">Decisão Judicial</option>
             </optgroup>
             <optgroup label="Postos na escala do Batalhão">
               {POSTOS_ESCALA_BATALHAO.map(p => (
@@ -687,7 +706,9 @@ export const GestaoEfetivo: React.FC<GestaoEfetivoProps> = ({
                     title="Local na escala ou situação atual do militar"
                     className={`text-xs font-bold font-mono px-3 py-1.5 rounded-xl border cursor-pointer focus:outline-hidden transition-all shadow-2xs max-w-[220px] truncate ${
                       isAfastado(militar.situacao)
-                        ? militar.situacao.toLowerCase().includes('lts')
+                        ? isDecisaoJudicial(militar.situacao)
+                          ? 'bg-purple-50 text-purple-900 border-purple-300'
+                          : militar.situacao.toLowerCase().includes('lts')
                           ? 'bg-rose-50 text-rose-900 border-rose-300'
                           : 'bg-amber-50 text-amber-900 border-amber-300'
                         : isADisposicao(militar.situacao)
@@ -699,6 +720,7 @@ export const GestaoEfetivo: React.FC<GestaoEfetivoProps> = ({
                       <option value="À Disposição">À Disposição</option>
                       <option value="LTS">LTS (Licença Saúde)</option>
                       <option value="Férias">Férias</option>
+                      <option value="Decisão Judicial">Decisão Judicial</option>
                     </optgroup>
                     <optgroup label="Postos na escala do Batalhão">
                       {!POSTOS_ESCALA_BATALHAO.includes(militar.situacao) && !SITUACOES_FORA_ESCALA.includes(militar.situacao) && (
@@ -961,6 +983,7 @@ export const GestaoEfetivo: React.FC<GestaoEfetivoProps> = ({
                     <option value="À Disposição">À Disposição</option>
                     <option value="LTS">LTS (Licença Saúde)</option>
                     <option value="Férias">Férias</option>
+                    <option value="Decisão Judicial">Decisão Judicial</option>
                   </optgroup>
                   <optgroup label="Postos na escala do Batalhão">
                     {!POSTOS_ESCALA_BATALHAO.includes(newSituacao) && !SITUACOES_FORA_ESCALA.includes(newSituacao) && (
@@ -1166,6 +1189,7 @@ export const GestaoEfetivo: React.FC<GestaoEfetivoProps> = ({
                     <option value="À Disposição">À Disposição</option>
                     <option value="LTS">LTS (Licença Saúde)</option>
                     <option value="Férias">Férias</option>
+                    <option value="Decisão Judicial">Decisão Judicial</option>
                   </optgroup>
                   <optgroup label="Postos na escala do Batalhão">
                     {!POSTOS_ESCALA_BATALHAO.includes(editingMilitar.situacao) && !SITUACOES_FORA_ESCALA.includes(editingMilitar.situacao) && (

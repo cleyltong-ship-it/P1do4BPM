@@ -1420,8 +1420,8 @@ export function applyEscalaToEfetivo(
       };
     }
 
-    // Not scaled: retain LTS/Férias if already in LTS/Férias
-    if (m.situacao === 'LTS' || m.situacao === 'Férias') {
+    // Not scaled: retain LTS/Férias/Decisão Judicial if already in that status
+    if (m.situacao === 'LTS' || m.situacao === 'Férias' || m.situacao === 'Decisão Judicial') {
       return {
         ...m,
         situacao: m.situacao,

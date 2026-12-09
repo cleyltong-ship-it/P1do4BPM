@@ -16,6 +16,7 @@ export type SituacaoPadrao =
   | 'À Disposição'
   | 'LTS'
   | 'Férias'
+  | 'Decisão Judicial'
   | 'Pronto'
   | 'De Serviço'
   | 'Folga'

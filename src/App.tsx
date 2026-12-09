@@ -581,7 +581,7 @@ export default function App() {
           nomeCompleto: m.nomeCompleto,
           funcao: m.funcao,
           contato: m.contato,
-          ativoNaEscala: !['lts', 'férias', 'ferias', 'à disposição', 'a disposicao'].some(
+          ativoNaEscala: !['lts', 'férias', 'ferias', 'à disposição', 'a disposicao', 'decisão judicial', 'decisao judicial'].some(
             (st) => (m.situacao || '').toLowerCase().includes(st)
           ),
           historicoOperacoes: [],
