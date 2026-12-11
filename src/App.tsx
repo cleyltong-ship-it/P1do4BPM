@@ -85,6 +85,8 @@ import {
   getEfetivo,
   saveEfetivo,
   calculateDashboardMetrics,
+  findMatchingMilitarInEfetivo,
+  isFeriasAtivaNoMesVigente,
 } from './services/efetivoDatabase';
 import { Dashboard } from './components/Dashboard';
 import { GestaoEfetivo } from './components/GestaoEfetivo';
@@ -180,8 +182,9 @@ export default function App() {
   }));
   const [tabLastUpdates, setTabLastUpdates] = useState<TabLastUpdates>({});
   const [collectionMetaDates, setCollectionMetaDates] = useState<TabLastUpdates>({});
-  const [metrics, setMetrics] = useState<DashboardMetrics | null>(() =>
-    calculateDashboardMetrics([])
+  const metrics = useMemo(
+    () => calculateDashboardMetrics(efetivo, ferias, dispensas, quadroVagas),
+    [efetivo, ferias, dispensas, quadroVagas]
   );
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
   const [isImportModalOpen, setIsImportModalOpen] = useState(false);
@@ -209,33 +212,11 @@ export default function App() {
     return candidates.reduce((max, cur) => (cur.getTime() > max.getTime() ? cur : max));
   }, [tabLastUpdates, collectionMetaDates]);
 
-  const currentMonthIndex = new Date().getMonth();
-  const currentMonthName = MESES_DO_ANO[currentMonthIndex];
-  const currentYear = new Date().getFullYear();
-
   const dispensasAtivasCount = useMemo(() => {
     return dispensas.filter((d) => d.situacao === 'Em Andamento').length;
   }, [dispensas]);
 
-  const feriasMesVigenteCount = useMemo(() => {
-    const listCount = ferias.filter((f) => {
-      if (f.ano !== currentYear) return false;
-      const normMes = (f.mesPrevisto || '').toString().trim().toLowerCase();
-      const isCurrentMonth =
-        normMes === currentMonthName.toLowerCase() ||
-        normMes.startsWith(currentMonthName.slice(0, 3).toLowerCase()) ||
-        normMes === String(currentMonthIndex + 1) ||
-        normMes === String(currentMonthIndex + 1).padStart(2, '0');
-      return isCurrentMonth || f.situacao === 'Em Gozo';
-    }).length;
-
-    if (listCount > 0) return listCount;
-
-    return efetivo.filter((m) => {
-      const s = (m.situacao || '').toLowerCase();
-      return s.includes('férias') || s.includes('ferias');
-    }).length;
-  }, [ferias, efetivo, currentMonthName, currentMonthIndex, currentYear]);
+  const feriasMesVigenteCount = metrics.feriasCount;
 
   // Monitor Firebase Auth state
   useEffect(() => {
@@ -251,7 +232,6 @@ export default function App() {
         setQuadroVagas({ ...DEFAULT_QUADRO_VAGAS });
         setTabLastUpdates({});
         setCollectionMetaDates({});
-        setMetrics(calculateDashboardMetrics([]));
       }
     });
     return () => unsubAuth();
@@ -301,7 +281,6 @@ export default function App() {
         unsubEfetivo = subscribeEfetivo(
           (items) => {
             setEfetivo(items);
-            setMetrics(calculateDashboardMetrics(items));
             saveEfetivo(items);
             setCloudReady(true);
           },
@@ -900,8 +879,8 @@ export default function App() {
     if (!user) return;
     try {
       await fsAddFerias(user.uid, record);
-      if (record.situacao === 'Em Gozo' && record.ano === currentYear) {
-        const match = efetivo.find((m) => m.matricula === record.matricula);
+      if (isFeriasAtivaNoMesVigente({ ...record, id: 'temp' })) {
+        const match = findMatchingMilitarInEfetivo(record, efetivo);
         if (match && match.situacao !== 'Férias') {
           await fsUpdateMilitar(match.id, { situacao: 'Férias' });
         }
@@ -918,13 +897,24 @@ export default function App() {
       await fsUpdateFerias(id, updates);
       const item = ferias.find((f) => f.id === id);
       if (item) {
-        const effectiveAno = updates.ano ?? item.ano;
-        const match = efetivo.find((m) => m.matricula === item.matricula);
+        const merged: PrevisaoFerias = { ...item, ...updates };
+        const match = findMatchingMilitarInEfetivo(merged, efetivo);
         if (match) {
-          if (updates.situacao === 'Em Gozo' && effectiveAno === currentYear && match.situacao !== 'Férias') {
+          if (isFeriasAtivaNoMesVigente(merged) && match.situacao !== 'Férias') {
             await fsUpdateMilitar(match.id, { situacao: 'Férias' });
-          } else if (updates.situacao === 'Concluída' && match.situacao === 'Férias') {
-            await fsUpdateMilitar(match.id, { situacao: 'À Disposição' });
+          } else if (
+            (updates.situacao === 'Concluída' || updates.situacao === 'Interrompida') &&
+            match.situacao === 'Férias'
+          ) {
+            const hasOtherActive = ferias.some(
+              (other) =>
+                other.id !== id &&
+                isFeriasAtivaNoMesVigente(other) &&
+                findMatchingMilitarInEfetivo(other, [match]) !== undefined
+            );
+            if (!hasOtherActive) {
+              await fsUpdateMilitar(match.id, { situacao: 'À Disposição' });
+            }
           }
         }
       }
@@ -963,13 +953,13 @@ export default function App() {
         nextList
       );
 
-      const inGozoMats = new Set(
-        nextList
-          .filter((f) => f.situacao === 'Em Gozo' && f.ano === currentYear)
-          .map((f) => f.matricula)
-      );
+      const activeMatchedIds = new Set<string>();
+      nextList.filter((f) => isFeriasAtivaNoMesVigente(f)).forEach((f) => {
+        const match = findMatchingMilitarInEfetivo(f, efetivo);
+        if (match) activeMatchedIds.add(match.id);
+      });
       const changedEfetivo = efetivo
-        .filter((m) => inGozoMats.has(m.matricula) && m.situacao !== 'Férias')
+        .filter((m) => activeMatchedIds.has(m.id) && m.situacao !== 'Férias')
         .map((m) => ({ ...m, situacao: 'Férias' as const }));
 
       if (changedEfetivo.length > 0) {
@@ -1669,6 +1659,8 @@ export default function App() {
             >
               <GestaoEfetivo
                 efetivo={efetivo}
+                ferias={ferias}
+                dispensas={dispensas}
                 lastUpdatedAt={resolveTabDate('efetivo')}
                 onAddMilitar={handleAddMilitar}
                 onUpdateMilitar={handleUpdateMilitar}

@@ -84,10 +84,10 @@ export const GestaoDispensas: React.FC<GestaoDispensasProps> = ({
     const totalLTS = ativas.filter(d => d.tipo === 'LTS').length;
     const totalDispensa = ativas.filter(d => d.tipo === 'Dispensa Médica').length;
 
-    // Próximos retornos nos próximos 7 dias
+    // Próximos retornos nos próximos 7 dias (incluindo retornos previstos para hoje)
     const proximosRetornos = ativas.filter(d => {
       const { dias, status } = getDiasRestantes(d.dataFimPrevista);
-      return status === 'vigente' && dias <= 7;
+      return status === 'hoje' || (status === 'vigente' && dias <= 7);
     }).length;
 
     const mediaDias = ativas.length > 0 

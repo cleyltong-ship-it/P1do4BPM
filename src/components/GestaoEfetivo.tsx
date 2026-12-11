@@ -20,18 +20,28 @@ import {
   FileDown,
   FileText
 } from 'lucide-react';
-import { EfetivoMilitar, SituacaoOperacional, PostoGraduacao, EscalaTipo, QuadroOficial } from '../types';
+import {
+  EfetivoMilitar,
+  SituacaoOperacional,
+  PostoGraduacao,
+  EscalaTipo,
+  QuadroOficial,
+  PrevisaoFerias,
+  DispensaMedicaLTS,
+} from '../types';
 import { downloadModeloExcelEfetivo } from '../services/excelEfetivoParser';
 import {
   getClassificacaoAutomatica,
   normalizeClassificacaoKey,
 } from '../services/firestoreSyncService';
 import { generateRelatorioEfetivoPdf } from '../services/pdfReportService';
-import { calculateDashboardMetrics } from '../services/efetivoDatabase';
+import { classifyEfetivoSnapshot } from '../services/efetivoDatabase';
 import { LastUpdatedBadge } from './LastUpdatedBadge';
 
 interface GestaoEfetivoProps {
   efetivo: EfetivoMilitar[];
+  ferias?: PrevisaoFerias[];
+  dispensas?: DispensaMedicaLTS[];
   lastUpdatedAt?: Date | null;
   onAddMilitar: (m: Omit<EfetivoMilitar, 'id'>) => void;
   onUpdateMilitar: (id: string, updates: Partial<EfetivoMilitar>) => void;
@@ -85,6 +95,8 @@ export const COMMON_POSTS_LIST: string[] = [
 
 export const GestaoEfetivo: React.FC<GestaoEfetivoProps> = ({
   efetivo,
+  ferias = [],
+  dispensas = [],
   lastUpdatedAt,
   onAddMilitar,
   onUpdateMilitar,
@@ -123,75 +135,101 @@ export const GestaoEfetivo: React.FC<GestaoEfetivoProps> = ({
     return l.includes('decisão judicial') || l.includes('decisao judicial');
   };
   const isAfastado = (s: string) =>
-    ['férias', 'ferias', 'lts', 'dispensa', 'decisão judicial', 'decisao judicial'].some(t =>
-      (s || '').toLowerCase().includes(t)
-    );
+    [
+      'férias',
+      'ferias',
+      'lts',
+      'dispensa',
+      'atestado',
+      'saúde',
+      'saude',
+      'junta médica',
+      'junta medica',
+      'licença',
+      'licenca',
+      'curso',
+      'missão',
+      'missao',
+      'especial',
+      'decisão judicial',
+      'decisao judicial',
+    ].some((t) => (s || '').toLowerCase().includes(t));
   const isADisposicao = (s: string) => {
-    const l = (s || '').toLowerCase();
-    return l === 'à disposição' || l === 'a disposicao' || l === 'pronto' || l === 'folga';
+    const l = (s || '').toLowerCase().trim();
+    return l.includes('disposição') || l.includes('disposicao') || l === 'ad';
   };
-  const isEmEscala = (s: string) => !isAfastado(s) && !isADisposicao(s);
 
   const [hoveredSlice, setHoveredSlice] = useState<string | null>(null);
 
-  const distributionData = useMemo(() => {
-    const metrics = calculateDashboardMetrics(efetivo);
-    const decisaoJudicialCount = efetivo.filter((m) => isDecisaoJudicial(m.situacao)).length;
-    const ltsDispensas = Math.max(
-      0,
-      efetivo.length -
-        metrics.atividadeFimGeral -
-        metrics.atividadeMeio -
-        metrics.aDisposicaoCount -
-        metrics.feriasCount -
-        decisaoJudicialCount
-    );
+  const snapshot = useMemo(
+    () => classifyEfetivoSnapshot(efetivo, ferias, dispensas),
+    [efetivo, ferias, dispensas]
+  );
 
+  const snapshotMetrics = snapshot.metrics;
+  const bucketById = snapshot.bucketById;
+
+  const afastadosEfetivoCount = useMemo(
+    () =>
+      efetivo.filter((m) => {
+        const b = bucketById.get(m.id);
+        return (
+          b === 'ferias' ||
+          b === 'lts' ||
+          b === 'dispensa' ||
+          b === 'licenca_especial' ||
+          b === 'decisao_judicial'
+        );
+      }).length,
+    [efetivo, bucketById]
+  );
+
+  const distributionData = useMemo(() => {
     return [
       {
         key: 'fim',
         label: 'Atividade Fim',
-        value: metrics.atividadeFimGeral,
+        value: snapshotMetrics.atividadeFimGeral,
         color: '#2563EB',
-        filterValue: 'ESCALADOS',
+        filterValue: 'ATIVIDADE_FIM',
       },
       {
         key: 'meio',
         label: 'Atividade Meio',
-        value: metrics.atividadeMeio,
+        value: snapshotMetrics.atividadeMeio,
         color: '#0F2447',
-        filterValue: 'Administrativo',
+        filterValue: 'ATIVIDADE_MEIO',
       },
       {
         key: 'disposicao',
         label: 'À Disposição',
-        value: metrics.aDisposicaoCount,
+        value: snapshotMetrics.aDisposicaoCount,
         color: '#64748B',
         filterValue: 'À Disposição',
       },
       {
         key: 'ferias',
-        label: 'Férias',
-        value: metrics.feriasCount,
+        label: 'Em Férias',
+        value: snapshotMetrics.feriasCount,
         color: '#F59E0B',
         filterValue: 'Férias',
       },
       {
         key: 'lts',
         label: 'LTS / Dispensas',
-        value: ltsDispensas,
+        value: snapshotMetrics.ltsDispensasCount,
         color: '#DC2626',
         filterValue: 'LTS',
       },
       {
         key: 'judicial',
         label: 'Decisão Judicial',
-        value: decisaoJudicialCount,
+        value: snapshotMetrics.decisaoJudicialCount,
         color: '#7C3AED',
         filterValue: 'Decisão Judicial',
       },
     ];
-  }, [efetivo]);
+  }, [snapshotMetrics]);
 
   const totalDonut = distributionData.reduce((acc, item) => acc + item.value, 0);
 
@@ -226,8 +264,8 @@ export const GestaoEfetivo: React.FC<GestaoEfetivoProps> = ({
   const hoveredItem = distributionData.find((d) => d.key === hoveredSlice);
 
   // Filtered List
-  const filteredEfetivo = efetivo.filter(m => {
-    const matchesSearch = 
+  const filteredEfetivo = efetivo.filter((m) => {
+    const matchesSearch =
       m.nomeGuerra.toLowerCase().includes(searchTerm.toLowerCase()) ||
       m.nomeCompleto.toLowerCase().includes(searchTerm.toLowerCase()) ||
       m.matricula.toLowerCase().includes(searchTerm.toLowerCase()) ||
@@ -235,16 +273,33 @@ export const GestaoEfetivo: React.FC<GestaoEfetivoProps> = ({
       m.postoGraduacao.toLowerCase().includes(searchTerm.toLowerCase()) ||
       m.situacao.toLowerCase().includes(searchTerm.toLowerCase());
 
-    const matchesSituacao = 
-      filterSituacao === 'TODAS' ? true :
-      filterSituacao === 'ESCALADOS' ? isEmEscala(m.situacao) :
-      filterSituacao === 'NAO_ESCALADOS' ? !isEmEscala(m.situacao) :
-      filterSituacao === 'AFASTADOS' ? isAfastado(m.situacao) :
-      filterSituacao === 'À Disposição' ? isADisposicao(m.situacao) :
-      filterSituacao === 'LTS' ? (isAfastado(m.situacao) && !m.situacao.toLowerCase().includes('férias') && !m.situacao.toLowerCase().includes('ferias') && !isDecisaoJudicial(m.situacao)) :
-      filterSituacao === 'Férias' ? (m.situacao.toLowerCase().includes('férias') || m.situacao.toLowerCase().includes('ferias')) :
-      filterSituacao === 'Decisão Judicial' ? isDecisaoJudicial(m.situacao) :
-      m.situacao === filterSituacao;
+    const bucket = bucketById.get(m.id);
+    const matchesSituacao =
+      filterSituacao === 'TODAS'
+        ? true
+        : filterSituacao === 'ESCALADOS'
+        ? bucket === 'atividade_fim' || bucket === 'atividade_meio'
+        : filterSituacao === 'ATIVIDADE_FIM'
+        ? bucket === 'atividade_fim'
+        : filterSituacao === 'ATIVIDADE_MEIO'
+        ? bucket === 'atividade_meio'
+        : filterSituacao === 'NAO_ESCALADOS'
+        ? bucket !== 'atividade_fim' && bucket !== 'atividade_meio'
+        : filterSituacao === 'AFASTADOS'
+        ? bucket === 'ferias' ||
+          bucket === 'lts' ||
+          bucket === 'dispensa' ||
+          bucket === 'licenca_especial' ||
+          bucket === 'decisao_judicial'
+        : filterSituacao === 'À Disposição'
+        ? bucket === 'a_disposicao'
+        : filterSituacao === 'LTS'
+        ? bucket === 'lts' || bucket === 'dispensa' || bucket === 'licenca_especial'
+        : filterSituacao === 'Férias'
+        ? bucket === 'ferias'
+        : filterSituacao === 'Decisão Judicial'
+        ? bucket === 'decisao_judicial'
+        : m.situacao === filterSituacao;
 
     return matchesSearch && matchesSituacao;
   });
@@ -325,6 +380,10 @@ export const GestaoEfetivo: React.FC<GestaoEfetivoProps> = ({
           ? 'Todas as situações'
           : filterSituacao === 'ESCALADOS'
           ? 'Em Escala (Postos)'
+          : filterSituacao === 'ATIVIDADE_FIM'
+          ? 'Atividade Fim (Operacional)'
+          : filterSituacao === 'ATIVIDADE_MEIO'
+          ? 'Atividade Meio (Administrativo)'
           : filterSituacao === 'NAO_ESCALADOS'
           ? 'Não Escalados'
           : filterSituacao;
@@ -458,7 +517,7 @@ export const GestaoEfetivo: React.FC<GestaoEfetivoProps> = ({
           >
             <span className="text-slate-600 font-medium">Em Escala (Postos)</span>
             <span className="font-extrabold font-mono text-[#0F2447] text-2xl tabular-nums mt-2">
-              {efetivo.filter((m) => isEmEscala(m.situacao)).length}
+              {snapshotMetrics.efetivoDisponivel}
             </span>
           </button>
 
@@ -475,7 +534,7 @@ export const GestaoEfetivo: React.FC<GestaoEfetivoProps> = ({
           >
             <span className="text-slate-600 font-medium">À Disposição</span>
             <span className="font-extrabold font-mono text-slate-800 text-2xl tabular-nums mt-2">
-              {efetivo.filter((m) => isADisposicao(m.situacao)).length}
+              {snapshotMetrics.aDisposicaoCount}
             </span>
           </button>
 
@@ -492,7 +551,7 @@ export const GestaoEfetivo: React.FC<GestaoEfetivoProps> = ({
           >
             <span className="text-amber-700 font-medium">Afastados (LTS/Férias/Jud.)</span>
             <span className="font-extrabold font-mono text-amber-800 text-2xl tabular-nums mt-2">
-              {efetivo.filter((m) => isAfastado(m.situacao)).length}
+              {afastadosEfetivoCount}
             </span>
           </button>
         </div>
@@ -622,6 +681,8 @@ export const GestaoEfetivo: React.FC<GestaoEfetivoProps> = ({
           >
             <option value="TODAS">Escala / Situação: Todas</option>
             <option value="ESCALADOS">★ Em Posto na Escala</option>
+            <option value="ATIVIDADE_FIM">★ Atividade Fim (Operacional)</option>
+            <option value="ATIVIDADE_MEIO">★ Atividade Meio (Administrativo)</option>
             <option value="AFASTADOS">★ Afastados (LTS / Férias / Dec. Judicial)</option>
             <optgroup label="Situação Fora da Escala">
               <option value="À Disposição">À Disposição (Disponíveis)</option>

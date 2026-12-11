@@ -43,6 +43,7 @@ import {
 import * as XLSX from 'xlsx';
 import { PrevisaoFerias, MesAno, EfetivoMilitar, PostoGraduacao, CategoriaEscalaFerias } from '../types';
 import { MESES_DO_ANO, DEFAULT_FERIAS_YEAR } from '../services/feriasFileParser';
+import { isFeriasAtivaNoMesVigente } from '../services/efetivoDatabase';
 import { generateRelatorioFeriasPdf } from '../services/pdfReportService';
 import { ImportFeriasModal } from './ImportFeriasModal';
 import { LastUpdatedBadge } from './LastUpdatedBadge';
@@ -285,16 +286,11 @@ export const GestaoFerias: React.FC<GestaoFeriasProps> = ({
   // Quick stats
   const totalAno = scopedFerias.length;
 
-  // Em Gozo Atualmente - considera mês/ano vigente (Dezembro/2026) ou marcação explícita Em Gozo
-  const emGozoCount = scopedFerias.filter((f) => {
-    const mesNorm = normalizeMesAno(f.mesPrevisto);
-    const isCurrentMonth =
-      f.ano === currentYear &&
-      mesNorm?.toLowerCase() === currentMonthName.toLowerCase() &&
-      f.situacao !== 'Concluída' &&
-      f.situacao !== 'Interrompida';
-    return f.situacao === 'Em Gozo' || isCurrentMonth;
-  }).length;
+  // Em Gozo Atualmente - utiliza a mesma regra do mês vigente (Dez/2026) excluindo 2027 e Concluída/Interrompida
+  const emGozoCount = useMemo(() => {
+    const refDate = new Date();
+    return scopedFerias.filter((f) => isFeriasAtivaNoMesVigente(f, refDate)).length;
+  }, [scopedFerias]);
 
   // "PREVISTAS PARA FRUIR": soma das férias previstas para os meses futuros (ex.: todo 2027).
   const previstasCount = useMemo(() => {
@@ -315,6 +311,7 @@ export const GestaoFerias: React.FC<GestaoFeriasProps> = ({
   // Férias Concluídas
   const concluidasCount = useMemo(() => {
     return scopedFerias.filter((f) => {
+      if (f.situacao === 'Interrompida') return false;
       if (f.situacao === 'Concluída') return true;
       const mesNorm = normalizeMesAno(f.mesPrevisto);
       const monthIdx = mesNorm ? MESES_DO_ANO.indexOf(mesNorm) : -1;

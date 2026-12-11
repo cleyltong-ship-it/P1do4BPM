@@ -19,7 +19,6 @@ import {
   SupervisorOficial,
   QuadroVagasClassificacao,
 } from '../types';
-import { MESES_DO_ANO } from '../services/feriasFileParser';
 import { DEFAULT_QUADRO_VAGAS } from '../services/firestoreSyncService';
 import {
   generateRelatorioGeralPdf,
@@ -61,99 +60,18 @@ export const Dashboard: React.FC<DashboardProps> = ({
   const [hoveredSlice, setHoveredSlice] = useState<string | null>(null);
   const [generatingType, setGeneratingType] = useState<'resumido' | 'completo' | null>(null);
 
-  const currentMonthIndex = new Date().getMonth();
-  const currentMonthName = MESES_DO_ANO[currentMonthIndex];
-  const currentYear = new Date().getFullYear();
-
   // Contagens consolidadas para o card Controle de Férias & Licenças (Afastados)
-  const afastadosBreakdown = useMemo(() => {
-    // 1. Férias (mês atual / Em Gozo na lista de férias, ou fallback para situação Férias no efetivo)
-    const feriasAtivasList = (ferias || []).filter((f) => {
-      if (f.ano && f.ano !== currentYear) return false;
-      const normMes = (f.mesPrevisto || '').toString().trim().toLowerCase();
-      const isCurrentMonth =
-        normMes === currentMonthName.toLowerCase() ||
-        normMes.startsWith(currentMonthName.slice(0, 3).toLowerCase()) ||
-        normMes === String(currentMonthIndex + 1) ||
-        normMes === String(currentMonthIndex + 1).padStart(2, '0');
-      return isCurrentMonth || f.situacao === 'Em Gozo';
-    });
+  const afastadosBreakdown = useMemo(
+    () => ({
+      ferias: metrics.feriasCount,
+      lts: metrics.ltsCount,
+      dispensasVigentes: metrics.dispensasVigentesCount,
+      licencasEspeciais: metrics.licencasEspeciaisCount,
+    }),
+    [metrics]
+  );
 
-    const feriasCount =
-      feriasAtivasList.length > 0 ? feriasAtivasList.length : metrics.feriasCount;
-
-    // 2. Dispensas Médicas & LTS vigentes ('Em Andamento')
-    const dispensasAtivas = (dispensas || []).filter((d) => d.situacao === 'Em Andamento');
-
-    const ltsMatriculas = new Set(
-      dispensasAtivas
-        .filter((d) => d.tipo === 'LTS')
-        .map((d) => (d.matricula || '').trim())
-        .filter(Boolean)
-    );
-    let ltsCount = dispensasAtivas.filter((d) => d.tipo === 'LTS').length;
-    efetivo.forEach((m) => {
-      const s = (m.situacao || '').toLowerCase();
-      const mat = (m.matricula || '').trim();
-      if ((s.includes('lts') || s.includes('saúde') || s.includes('saude')) && (!mat || !ltsMatriculas.has(mat))) {
-        ltsCount++;
-      }
-    });
-
-    const dispMatriculas = new Set(
-      dispensasAtivas
-        .filter((d) => d.tipo === 'Dispensa Médica')
-        .map((d) => (d.matricula || '').trim())
-        .filter(Boolean)
-    );
-    let dispensasVigentesCount = dispensasAtivas.filter(
-      (d) => d.tipo === 'Dispensa Médica'
-    ).length;
-    efetivo.forEach((m) => {
-      const s = (m.situacao || '').toLowerCase();
-      const mat = (m.matricula || '').trim();
-      if (s.includes('dispensa') && (!mat || !dispMatriculas.has(mat))) {
-        dispensasVigentesCount++;
-      }
-    });
-
-    const licMatriculas = new Set(
-      dispensasAtivas
-        .filter((d) => d.tipo === 'Licença Médica' || d.tipo === 'Outro')
-        .map((d) => (d.matricula || '').trim())
-        .filter(Boolean)
-    );
-    let licencasEspeciaisCount = dispensasAtivas.filter(
-      (d) => d.tipo === 'Licença Médica' || d.tipo === 'Outro'
-    ).length;
-    efetivo.forEach((m) => {
-      const s = (m.situacao || '').toLowerCase();
-      const mat = (m.matricula || '').trim();
-      if (
-        (s.includes('licença') ||
-          s.includes('licenca') ||
-          s.includes('especial') ||
-          s.includes('curso') ||
-          s.includes('missão') ||
-          s.includes('missao') ||
-          s.includes('decisão judicial') ||
-          s.includes('decisao judicial')) &&
-        !s.includes('lts') &&
-        (!mat || !licMatriculas.has(mat))
-      ) {
-        licencasEspeciaisCount++;
-      }
-    });
-
-    return {
-      ferias: feriasCount,
-      lts: ltsCount,
-      dispensasVigentes: dispensasVigentesCount,
-      licencasEspeciais: licencasEspeciaisCount,
-    };
-  }, [ferias, dispensas, efetivo, currentMonthIndex, currentMonthName, currentYear, metrics.feriasCount]);
-
-  // Dados para o gráfico de rosca: Atividade Fim, Atividade Meio, Em Férias
+  // Dados para o gráfico de rosca: 6 categorias consistentes com Efetivo e Relatório Resumido
   const distributionData = useMemo(() => {
     return [
       {
@@ -166,13 +84,31 @@ export const Dashboard: React.FC<DashboardProps> = ({
         key: 'meio',
         label: 'Atividade Meio',
         value: metrics.atividadeMeio,
-        color: '#1E3A8A',
+        color: '#0F2447',
+      },
+      {
+        key: 'disposicao',
+        label: 'À Disposição',
+        value: metrics.aDisposicaoCount,
+        color: '#64748B',
       },
       {
         key: 'ferias',
         label: 'Em Férias',
         value: metrics.feriasCount,
         color: '#F59E0B',
+      },
+      {
+        key: 'lts',
+        label: 'LTS / Dispensas',
+        value: metrics.ltsDispensasCount,
+        color: '#DC2626',
+      },
+      {
+        key: 'judicial',
+        label: 'Decisão Judicial',
+        value: metrics.decisaoJudicialCount,
+        color: '#7C3AED',
       },
     ];
   }, [metrics]);
@@ -392,7 +328,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
             </span>
           </div>
 
-          <div className="flex items-center justify-center sm:justify-around gap-6 my-auto py-3">
+          <div className="flex flex-col sm:flex-row items-center justify-around gap-5 my-auto py-2">
             {/* Gráfico de Rosca Compacto */}
             <div className="relative w-36 h-36 shrink-0 flex items-center justify-center">
               <svg viewBox="0 0 140 140" className="w-full h-full -rotate-90">
@@ -436,28 +372,33 @@ export const Dashboard: React.FC<DashboardProps> = ({
             </div>
 
             {/* Legenda Lateral */}
-            <div className="space-y-2.5 min-w-[140px]">
-              {distributionData.map((item) => (
-                <div
-                  key={item.key}
-                  onMouseEnter={() => setHoveredSlice(item.key)}
-                  onMouseLeave={() => setHoveredSlice(null)}
-                  className="flex items-center justify-between gap-4 text-xs cursor-default"
-                >
-                  <div className="flex items-center gap-2">
-                    <span
-                      className="w-3 h-3 rounded-sm shrink-0"
-                      style={{ backgroundColor: item.color }}
-                    />
-                    <span className="text-slate-700 font-medium whitespace-nowrap">
-                      {item.label}
+            <div className="w-full sm:w-auto flex-1 max-w-[230px] space-y-1.5">
+              {distributionData.map((item) => {
+                const pct =
+                  totalDonut > 0 ? Math.round((item.value / totalDonut) * 100) : 0;
+                return (
+                  <div
+                    key={item.key}
+                    onMouseEnter={() => setHoveredSlice(item.key)}
+                    onMouseLeave={() => setHoveredSlice(null)}
+                    className="flex items-center justify-between gap-3 text-xs cursor-default"
+                  >
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span
+                        className="w-2.5 h-2.5 rounded-full shrink-0"
+                        style={{ backgroundColor: item.color }}
+                      />
+                      <span className="text-slate-700 font-medium truncate">
+                        {item.label}
+                      </span>
+                    </div>
+                    <span className="font-mono font-bold text-slate-900 tabular-nums shrink-0">
+                      {item.value}{' '}
+                      <span className="text-slate-400 font-normal">({pct}%)</span>
                     </span>
                   </div>
-                  <span className="font-mono font-bold text-slate-900 tabular-nums">
-                    {item.value}
-                  </span>
-                </div>
-              ))}
+                );
+              })}
             </div>
           </div>
         </div>

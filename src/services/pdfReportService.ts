@@ -596,7 +596,7 @@ export async function generateRelatorioResumidoPdf(params: RelatorioGeralParams)
   const prPreen = pracasTopics.reduce((s, t) => s + t.preenchidas, 0);
   const totalPrev = ofPrev + prPrev;
   const totalPreen = ofPreen + prPreen;
-  const totalRest = Math.max(0, totalPrev - totalPreen);
+  const totalRest = activeTopics.reduce((s, t) => s + t.restantes, 0);
 
   const pctOcupacao =
     metrics.efetivoTotalPrevisto > 0
@@ -726,8 +726,11 @@ export async function generateRelatorioResumidoPdf(params: RelatorioGeralParams)
 
   const donutData: { label: string; value: number; rgb: [number, number, number] }[] = [
     { label: 'Atividade Fim', value: metrics.atividadeFimGeral, rgb: [37, 99, 235] },
-    { label: 'Atividade Meio', value: metrics.atividadeMeio, rgb: [30, 58, 138] },
+    { label: 'Atividade Meio', value: metrics.atividadeMeio, rgb: [15, 36, 71] },
+    { label: 'À Disposição', value: metrics.aDisposicaoCount, rgb: [100, 116, 139] },
     { label: 'Em Férias', value: metrics.feriasCount, rgb: [245, 158, 11] },
+    { label: 'LTS / Dispensas', value: metrics.ltsDispensasCount, rgb: [220, 38, 38] },
+    { label: 'Decisão Judicial', value: metrics.decisaoJudicialCount, rgb: [124, 58, 237] },
   ];
   const donutTotal = donutData.reduce((acc, d) => acc + d.value, 0);
   const donutCx = leftX + 29;
@@ -759,33 +762,33 @@ export async function generateRelatorioResumidoPdf(params: RelatorioGeralParams)
   doc.setTextColor(100, 116, 139);
   doc.text('EXISTENTE', donutCx, donutCy + 4.8, { align: 'center' });
 
-  // Legend & horizontal percent bars beside donut
+  // Legend & horizontal percent bars beside donut (6 categories fitting cleanly above p1Y + 51.5)
   const legX = leftX + 56;
   const legW = colW - 60;
   donutData.forEach((item, idx) => {
-    const iy = p1Y + 14 + idx * 12.5;
+    const iy = p1Y + 9.6 + idx * 6.8;
     const pct = donutTotal > 0 ? Math.round((item.value / donutTotal) * 100) : 0;
 
     doc.setFillColor(...item.rgb);
-    doc.roundedRect(legX, iy, 3, 3, 0.5, 0.5, 'F');
+    doc.roundedRect(legX, iy, 2.5, 2.5, 0.5, 0.5, 'F');
 
     doc.setFont('helvetica', 'bold');
-    doc.setFontSize(7.5);
+    doc.setFontSize(6.6);
     doc.setTextColor(30, 41, 59);
-    doc.text(item.label, legX + 5, iy + 2.6);
+    doc.text(item.label, legX + 4.2, iy + 2.2);
 
     doc.setFont('helvetica', 'bold');
-    doc.setFontSize(7.5);
+    doc.setFontSize(6.6);
     doc.setTextColor(15, 23, 42);
-    doc.text(`${item.value} (${pct}%)`, legX + legW, iy + 2.6, { align: 'right' });
+    doc.text(`${item.value} (${pct}%)`, legX + legW, iy + 2.2, { align: 'right' });
 
     // Mini bar track
     doc.setFillColor(241, 245, 249);
-    doc.roundedRect(legX, iy + 4.5, legW, 3.2, 0.8, 0.8, 'F');
-    const fillW = Math.max(pct > 0 ? 2 : 0, (legW * pct) / 100);
+    doc.roundedRect(legX, iy + 3.1, legW, 2.0, 0.6, 0.6, 'F');
+    const fillW = Math.max(pct > 0 ? 1.5 : 0, (legW * pct) / 100);
     if (fillW > 0) {
       doc.setFillColor(...item.rgb);
-      doc.roundedRect(legX, iy + 4.5, fillW, 3.2, 0.8, 0.8, 'F');
+      doc.roundedRect(legX, iy + 3.1, fillW, 2.0, 0.6, 0.6, 'F');
     }
   });
 

@@ -154,9 +154,18 @@ export const GestaoSupervisores: React.FC<GestaoSupervisoresProps> = ({
 
   const handleIncludeSubtenente = (m: EfetivoMilitar) => {
     if (findSupervisorForSubten(m)) return;
-    const ativo = !['lts', 'férias', 'ferias', 'à disposição', 'a disposicao'].some((st) =>
-      (m.situacao || '').toLowerCase().includes(st)
-    );
+    const ativo = ![
+      'lts',
+      'férias',
+      'ferias',
+      'à disposição',
+      'a disposicao',
+      'dispensa',
+      'decisão judicial',
+      'decisao judicial',
+      'licença',
+      'licenca',
+    ].some((st) => (m.situacao || '').toLowerCase().includes(st));
     onAddOficial({
       matricula: m.matricula || `ST-${Math.floor(10000 + Math.random() * 90000)}`,
       postoGraduacao: 'Subten',

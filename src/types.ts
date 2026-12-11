@@ -122,23 +122,27 @@ export interface ScaleData {
 
 export interface DashboardMetrics {
   // Métricas Principais Operacionais Solicitadas:
-  efetivoTotalPrevisto: number; // 400 fixado
-  efetivoExistente: number; // Total no arquivo Excel adicionado / banco
-  efetivoDisponivel: number; // Existente subtraído LTS, à disposição e férias
-  atividadeFimGeral: number; // Militares em escala subtraído Administrativo
+  efetivoTotalPrevisto: number; // Soma do quadro de vagas (400 padrão)
+  efetivoExistente: number; // Total no efetivo cadastrado
+  efetivoDisponivel: number; // Existente subtraído LTS, à disposição, férias e demais afastamentos
+  atividadeFimGeral: number; // Militares em escala operacional
   atividadeMeio: number; // Militares no Administrativo
 
   // Detalhamento de Afastados / Indisponíveis:
   ltsCount: number;
   feriasCount: number;
   aDisposicaoCount: number;
+  dispensasVigentesCount: number;
+  licencasEspeciaisCount: number;
+  decisaoJudicialCount: number;
+  ltsDispensasCount: number;
 
   // Métricas de apoio / compatibilidade:
   totalEfetivo: number;
   prontos: number;
   deServicoHoje: number;
   emFolga: number;
-  afastados: number; // Ferias + LTS + Dispensa + Curso
+  afastados: number; // Total indisponível (À Disposição + Férias + LTS + Dispensa + Judicial + Licenças)
   aptosExtra: number;
   taxaProntidao: number; // porcentagem
   distribuicaoPostos: { posto: string; quantidade: number; percentual: number }[];

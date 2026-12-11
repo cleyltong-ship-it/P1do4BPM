@@ -1,4 +1,12 @@
-import { EfetivoMilitar, DashboardMetrics, SituacaoOperacional, PostoGraduacao } from '../types';
+import {
+  EfetivoMilitar,
+  DashboardMetrics,
+  SituacaoOperacional,
+  PostoGraduacao,
+  PrevisaoFerias,
+  DispensaMedicaLTS,
+  QuadroVagasClassificacao,
+} from '../types';
 
 const STORAGE_KEY = 'efetivo_militar_db_v1';
 
@@ -528,53 +536,278 @@ export function importEfetivoMerge(newList: EfetivoMilitar[]): EfetivoMilitar[] 
 }
 
 
-export function calculateDashboardMetrics(efetivo: EfetivoMilitar[]): DashboardMetrics {
-  const total = efetivo.length;
-  const efetivoTotalPrevisto = 400; // Quadro Organizacional Previsto
-  const efetivoExistente = total; // Total que consta no arquivo Excel / banco
+const MESES_NOMES_PT = [
+  'Janeiro',
+  'Fevereiro',
+  'Março',
+  'Abril',
+  'Maio',
+  'Junho',
+  'Julho',
+  'Agosto',
+  'Setembro',
+  'Outubro',
+  'Novembro',
+  'Dezembro',
+] as const;
 
-  const isLts = (situacao: string) => {
+export type EfetivoBucket =
+  | 'atividade_fim'
+  | 'atividade_meio'
+  | 'a_disposicao'
+  | 'ferias'
+  | 'lts'
+  | 'dispensa'
+  | 'licenca_especial'
+  | 'decisao_judicial';
+
+function normalizePlainText(raw?: string): string {
+  return (raw || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .trim();
+}
+
+function normalizeMatriculaForMatch(raw?: string): string {
+  const trimmed = (raw || '').trim().toUpperCase();
+  if (!trimmed || trimmed === 'S/N' || trimmed === 'SN') return '';
+  if (/^(PM|AUTO|FERIAS|DISP)-/.test(trimmed)) return '';
+  const alnum = trimmed.replace(/[^A-Z0-9]/g, '').replace(/^0+/, '');
+  return alnum.length >= 4 ? alnum : '';
+}
+
+function normalizeFullNameForMatch(raw?: string): string {
+  return (raw || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toUpperCase()
+    .replace(/[^A-Z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function stripRankFromName(raw?: string): string {
+  const norm = normalizeFullNameForMatch(raw);
+  return norm
+    .replace(
+      /^(CEL|TEN\s*CEL|TC|MAJ|CAP|1O?\s*TEN|2O?\s*TEN|TEN|SUBTEN|ST|1O?\s*SGT|2O?\s*SGT|3O?\s*SGT|SGT|CB|SD)(\s+(PM|QOEM|QOE|QPC))*\s+/,
+      ''
+    )
+    .trim();
+}
+
+const IGNORED_NAME_TOKENS = new Set(['DE', 'DA', 'DO', 'DOS', 'DAS', 'E', 'PM']);
+
+function getNameTokens(raw?: string): string[] {
+  return stripRankFromName(raw)
+    .split(' ')
+    .filter((t) => t.length >= 2 && !IGNORED_NAME_TOKENS.has(t));
+}
+
+export function findMatchingMilitarInEfetivo(
+  record: {
+    matricula?: string;
+    nome?: string;
+    nomeGuerra?: string;
+    posto?: string;
+    postoGraduacao?: string;
+  },
+  efetivo: EfetivoMilitar[]
+): EfetivoMilitar | undefined {
+  if (!efetivo || efetivo.length === 0) return undefined;
+
+  const rawMat = (record.matricula || '').trim().toUpperCase();
+  if (rawMat && rawMat !== 'S/N') {
+    const exactMat = efetivo.find(
+      (m) => (m.matricula || '').trim().toUpperCase() === rawMat
+    );
+    if (exactMat) return exactMat;
+  }
+
+  const normMat = normalizeMatriculaForMatch(record.matricula);
+  if (normMat) {
+    const matMatch = efetivo.find(
+      (m) => normalizeMatriculaForMatch(m.matricula) === normMat
+    );
+    if (matMatch) return matMatch;
+  }
+
+  const targetFull = stripRankFromName(record.nome);
+  if (targetFull.length >= 4) {
+    const fullMatch = efetivo.find(
+      (m) => stripRankFromName(m.nomeCompleto) === targetFull
+    );
+    if (fullMatch) return fullMatch;
+  }
+
+  const targetGuerra = stripRankFromName(record.nomeGuerra || record.nome);
+  const recPosto = normalizePlainText(record.posto || record.postoGraduacao);
+  if (targetGuerra.length >= 3) {
+    const guerraMatches = efetivo.filter(
+      (m) => stripRankFromName(m.nomeGuerra) === targetGuerra
+    );
+    if (guerraMatches.length === 1) return guerraMatches[0];
+    if (guerraMatches.length > 1 && recPosto) {
+      const sameRank = guerraMatches.filter(
+        (m) => normalizePlainText(m.postoGraduacao) === recPosto
+      );
+      if (sameRank.length === 1) return sameRank[0];
+    }
+  }
+
+  const recTokens = getNameTokens(record.nome);
+  if (recTokens.length >= 2) {
+    const tokenMatches = efetivo.filter((m) => {
+      const mTokens = getNameTokens(m.nomeCompleto);
+      if (mTokens.length < 2) return false;
+      const shorter = recTokens.length <= mTokens.length ? recTokens : mTokens;
+      const longerSet = new Set(recTokens.length <= mTokens.length ? mTokens : recTokens);
+      return shorter.every((t) => longerSet.has(t));
+    });
+    if (tokenMatches.length === 1) return tokenMatches[0];
+    if (tokenMatches.length > 1 && recPosto) {
+      const sameRank = tokenMatches.filter(
+        (m) => normalizePlainText(m.postoGraduacao) === recPosto
+      );
+      if (sameRank.length === 1) return sameRank[0];
+    }
+  }
+
+  return undefined;
+}
+
+export function isFeriasAtivaNoMesVigente(
+  f: PrevisaoFerias,
+  refDate: Date = new Date()
+): boolean {
+  if (f.situacao === 'Concluída' || f.situacao === 'Interrompida') {
+    return false;
+  }
+
+  const currentYear = refDate.getFullYear();
+  const currentMonthIndex = refDate.getMonth();
+  const currentMonthName = MESES_NOMES_PT[currentMonthIndex];
+
+  // Férias de anos futuros (ex: 2027 enquanto estamos em 2026) nunca entram como vigentes agora
+  if (f.ano && f.ano > currentYear) {
+    return false;
+  }
+
+  const normMes = normalizePlainText(f.mesPrevisto);
+  const currentNorm = normalizePlainText(currentMonthName);
+  const currentShort = currentNorm.slice(0, 3);
+  const monthNum = String(currentMonthIndex + 1);
+  const monthNumPadded = monthNum.padStart(2, '0');
+
+  const isCurrentMonth =
+    normMes === currentNorm ||
+    normMes.startsWith(currentShort) ||
+    normMes === monthNum ||
+    normMes === monthNumPadded;
+
+  if (f.ano === currentYear) {
+    return isCurrentMonth || f.situacao === 'Em Gozo';
+  }
+
+  if (!f.ano) {
+    return f.situacao === 'Em Gozo';
+  }
+
+  return f.situacao === 'Em Gozo';
+}
+
+function buildUnmatchedDedupeKey(record: {
+  matricula?: string;
+  nome?: string;
+  nomeGuerra?: string;
+}): string {
+  const mat = normalizeMatriculaForMatch(record.matricula);
+  if (mat) return `MAT:${mat}`;
+  const name = stripRankFromName(record.nome || record.nomeGuerra);
+  if (name) return `NAME:${name}`;
+  return `RAW:${Math.random()}`;
+}
+
+export interface EfetivoSnapshotClassification {
+  bucketById: Map<string, EfetivoBucket>;
+  unmatchedActiveFeriasCount: number;
+  unmatchedActiveLtsCount: number;
+  unmatchedActiveDispensaCount: number;
+  unmatchedActiveLicencaCount: number;
+  metrics: DashboardMetrics;
+}
+
+export function classifyEfetivoSnapshot(
+  efetivo: EfetivoMilitar[],
+  ferias: PrevisaoFerias[] = [],
+  dispensas: DispensaMedicaLTS[] = [],
+  quadroVagas?: QuadroVagasClassificacao,
+  refDate: Date = new Date()
+): EfetivoSnapshotClassification {
+  const total = efetivo.length;
+  const sumQuadro = quadroVagas
+    ? Object.values(quadroVagas).reduce((acc, val) => acc + (Number(val) || 0), 0)
+    : 0;
+  const efetivoTotalPrevisto = sumQuadro > 0 ? sumQuadro : 400;
+  const efetivoExistente = total;
+
+  const isLtsText = (situacao: string) => {
     if (!situacao) return false;
     const lower = situacao.toLowerCase();
-    return lower.includes('lts') || lower.includes('licença') || lower.includes('licenca') || lower.includes('atestado') || lower.includes('saude') || lower.includes('saúde');
+    return (
+      lower.includes('lts') ||
+      lower.includes('atestado') ||
+      lower.includes('saude') ||
+      lower.includes('saúde') ||
+      lower.includes('junta médica') ||
+      lower.includes('junta medica')
+    );
   };
 
-  const isFerias = (situacao: string) => {
+  const isDispensaText = (situacao: string) => {
+    if (!situacao) return false;
+    return situacao.toLowerCase().includes('dispensa');
+  };
+
+  const isFeriasText = (situacao: string) => {
     if (!situacao) return false;
     const lower = situacao.toLowerCase();
     return lower.includes('férias') || lower.includes('ferias');
   };
 
-  const isADisposicao = (situacao: string) => {
+  const isDecisaoJudicialText = (situacao: string) => {
     if (!situacao) return false;
-    const lower = situacao.toLowerCase().trim();
-    return lower.includes('disposição') || lower.includes('disposicao') || lower === 'ad' || lower === 'à disposição' || lower === 'a disposicao';
+    const lower = situacao.toLowerCase();
+    return lower.includes('decisão judicial') || lower.includes('decisao judicial');
   };
 
-  const isOutroAfastamento = (situacao: string) => {
+  const isLicencaEspecialText = (situacao: string) => {
     if (!situacao) return false;
     const lower = situacao.toLowerCase();
     return (
-      lower.includes('dispensa') ||
-      lower.includes('curso') ||
-      lower.includes('missão') ||
-      lower.includes('missao') ||
-      lower.includes('decisão judicial') ||
-      lower.includes('decisao judicial')
+      !isLtsText(situacao) &&
+      (lower.includes('licença') ||
+        lower.includes('licenca') ||
+        lower.includes('curso') ||
+        lower.includes('missão') ||
+        lower.includes('missao') ||
+        lower.includes('especial'))
     );
   };
 
-  const ltsCount = efetivo.filter(m => isLts(m.situacao)).length;
-  const feriasCount = efetivo.filter(m => isFerias(m.situacao)).length;
-  const aDisposicaoCount = efetivo.filter(m => isADisposicao(m.situacao)).length;
+  const isADisposicaoText = (situacao: string) => {
+    if (!situacao) return false;
+    const lower = situacao.toLowerCase().trim();
+    return (
+      lower.includes('disposição') ||
+      lower.includes('disposicao') ||
+      lower === 'ad' ||
+      lower === 'à disposição' ||
+      lower === 'a disposicao'
+    );
+  };
 
-  // Efetivo Disponível: Efetivo Existente subtraído o número de militares de LTS, à disposição e férias
-  const totalSubtraidos = efetivo.filter(m => 
-    isLts(m.situacao) || isFerias(m.situacao) || isADisposicao(m.situacao) || isOutroAfastamento(m.situacao)
-  ).length;
-  const efetivoDisponivel = Math.max(0, efetivoExistente - totalSubtraidos);
-
-  // Postos operacionais ou de comando que NUNCA pertencem à Atividade Meio
   const isOperacionalOuComando = (situacao: string) => {
     if (!situacao) return false;
     const s = situacao.trim().toLowerCase();
@@ -614,13 +847,7 @@ export function calculateDashboardMetrics(efetivo: EfetivoMilitar[]): DashboardM
     );
   };
 
-  // Atividade Meio: militares efetivamente lotados no Administrativo/Expediente (Escala 04)
   const isAdministrativo = (m: EfetivoMilitar) => {
-    // 1. Se estiver afastado (LTS, Férias, À Disposição, etc), não entra na Atividade Meio
-    if (isLts(m.situacao) || isFerias(m.situacao) || isADisposicao(m.situacao) || isOutroAfastamento(m.situacao)) {
-      return false;
-    }
-    // 2. Se estiver em posto operacional ou comando, NUNCA é Atividade Meio
     if (isOperacionalOuComando(m.situacao)) {
       return false;
     }
@@ -628,7 +855,6 @@ export function calculateDashboardMetrics(efetivo: EfetivoMilitar[]): DashboardM
     const s = (m.situacao || '').trim().toLowerCase();
     const f = (m.funcao || '').trim().toLowerCase();
 
-    // 3. Verificação por situação explícita de Administrativo ou Seções
     if (
       s === 'administrativo' ||
       s.includes('administrativo') ||
@@ -641,7 +867,6 @@ export function calculateDashboardMetrics(efetivo: EfetivoMilitar[]): DashboardM
       return true;
     }
 
-    // 4. Verificação complementar por função administrativa (caso a situação seja genérica)
     if (!s || s === 'pronto') {
       if (
         f.includes('administrativo') ||
@@ -663,36 +888,180 @@ export function calculateDashboardMetrics(efetivo: EfetivoMilitar[]): DashboardM
     return false;
   };
 
-  const atividadeMeio = efetivo.filter(m => isAdministrativo(m)).length;
+  // Mapeia Férias vigentes no mês atual (ex: Dezembro/2026) ao efetivo
+  const activeFerias = (ferias || []).filter((f) => isFeriasAtivaNoMesVigente(f, refDate));
+  const activeFeriasMatchedIds = new Set<string>();
+  const unmatchedFeriasKeys = new Set<string>();
 
-  // Atividade Fim - Geral: todos os militares que estão em alguma escala operacional, subtraído os do Administrativo
-  const atividadeFimGeral = Math.max(0, efetivoDisponivel - atividadeMeio);
+  activeFerias.forEach((f) => {
+    const match = findMatchingMilitarInEfetivo(f, efetivo);
+    if (match) {
+      activeFeriasMatchedIds.add(match.id);
+    } else {
+      unmatchedFeriasKeys.add(buildUnmatchedDedupeKey(f));
+    }
+  });
 
-  // De serviço e folgas operacionais
-  const isDeServico = (situacao: string) => {
-    if (isLts(situacao) || isFerias(situacao) || isADisposicao(situacao) || isOutroAfastamento(situacao)) return false;
-    const lower = situacao.toLowerCase();
-    return lower !== 'folga' && lower !== 'pronto';
-  };
+  // Mapeia Dispensas Médicas & LTS vigentes ('Em Andamento') ao efetivo
+  const activeDispensas = (dispensas || []).filter((d) => d.situacao === 'Em Andamento');
+  const activeDispensaByMilitarId = new Map<string, DispensaMedicaLTS>();
+  const unmatchedLtsKeys = new Set<string>();
+  const unmatchedDispensaKeys = new Set<string>();
+  const unmatchedLicencaKeys = new Set<string>();
 
-  const prontos = efetivo.filter(m => {
+  activeDispensas.forEach((d) => {
+    const match = findMatchingMilitarInEfetivo(d, efetivo);
+    if (match) {
+      const existing = activeDispensaByMilitarId.get(match.id);
+      if (!existing || d.tipo === 'LTS') {
+        activeDispensaByMilitarId.set(match.id, d);
+      }
+    } else {
+      const key = buildUnmatchedDedupeKey(d);
+      if (d.tipo === 'LTS') {
+        unmatchedLtsKeys.add(key);
+      } else if (d.tipo === 'Dispensa Médica') {
+        unmatchedDispensaKeys.add(key);
+      } else {
+        unmatchedLicencaKeys.add(key);
+      }
+    }
+  });
+
+  const bucketById = new Map<string, EfetivoBucket>();
+  let atividadeFimGeral = 0;
+  let atividadeMeio = 0;
+  let aDisposicaoCount = 0;
+  let feriasInEfetivo = 0;
+  let ltsInEfetivo = 0;
+  let dispensaInEfetivo = 0;
+  let licencaEspecialInEfetivo = 0;
+  let decisaoJudicialInEfetivo = 0;
+
+  efetivo.forEach((m) => {
+    const sit = m.situacao || '';
+    const hasActiveFerias = activeFeriasMatchedIds.has(m.id);
+    const activeDisp = activeDispensaByMilitarId.get(m.id);
+
+    let bucket: EfetivoBucket;
+    if (isFeriasText(sit)) {
+      bucket = 'ferias';
+    } else if (isLtsText(sit)) {
+      bucket = 'lts';
+    } else if (isDispensaText(sit)) {
+      bucket = 'dispensa';
+    } else if (isDecisaoJudicialText(sit)) {
+      bucket = 'decisao_judicial';
+    } else if (hasActiveFerias) {
+      bucket = 'ferias';
+    } else if (activeDisp) {
+      if (activeDisp.tipo === 'LTS') bucket = 'lts';
+      else if (activeDisp.tipo === 'Dispensa Médica') bucket = 'dispensa';
+      else bucket = 'licenca_especial';
+    } else if (isLicencaEspecialText(sit)) {
+      bucket = 'licenca_especial';
+    } else if (isADisposicaoText(sit)) {
+      bucket = 'a_disposicao';
+    } else if (isAdministrativo(m)) {
+      bucket = 'atividade_meio';
+    } else {
+      bucket = 'atividade_fim';
+    }
+
+    bucketById.set(m.id, bucket);
+
+    switch (bucket) {
+      case 'atividade_fim':
+        atividadeFimGeral++;
+        break;
+      case 'atividade_meio':
+        atividadeMeio++;
+        break;
+      case 'a_disposicao':
+        aDisposicaoCount++;
+        break;
+      case 'ferias':
+        feriasInEfetivo++;
+        break;
+      case 'lts':
+        ltsInEfetivo++;
+        break;
+      case 'dispensa':
+        dispensaInEfetivo++;
+        break;
+      case 'licenca_especial':
+        licencaEspecialInEfetivo++;
+        break;
+      case 'decisao_judicial':
+        decisaoJudicialInEfetivo++;
+        break;
+    }
+  });
+
+  const unmatchedActiveFeriasCount = unmatchedFeriasKeys.size;
+  const unmatchedActiveLtsCount = unmatchedLtsKeys.size;
+  const unmatchedActiveDispensaCount = unmatchedDispensaKeys.size;
+  const unmatchedActiveLicencaCount = unmatchedLicencaKeys.size;
+
+  const feriasCount = feriasInEfetivo + unmatchedActiveFeriasCount;
+  const ltsCount = ltsInEfetivo + unmatchedActiveLtsCount;
+  const dispensasVigentesCount = dispensaInEfetivo + unmatchedActiveDispensaCount;
+  const licencasEspeciaisCount =
+    licencaEspecialInEfetivo + decisaoJudicialInEfetivo + unmatchedActiveLicencaCount;
+  const decisaoJudicialCount = decisaoJudicialInEfetivo;
+  const ltsDispensasCount =
+    ltsInEfetivo +
+    dispensaInEfetivo +
+    licencaEspecialInEfetivo +
+    unmatchedActiveLtsCount +
+    unmatchedActiveDispensaCount +
+    unmatchedActiveLicencaCount;
+
+  const efetivoDisponivel = atividadeFimGeral + atividadeMeio;
+  const afastados = Math.max(0, efetivoExistente - efetivoDisponivel);
+
+  const prontos = efetivo.filter((m) => {
+    const b = bucketById.get(m.id);
+    if (b !== 'atividade_fim' && b !== 'atividade_meio') return false;
     const s = (m.situacao || '').toLowerCase();
     return s === 'pronto' || s === 'folga';
   }).length;
 
-  const deServico = efetivo.filter(m => isDeServico(m.situacao)).length;
-  const folga = efetivo.filter(m => (m.situacao || '').toLowerCase() === 'folga').length;
-  const afastados = totalSubtraidos;
-  
-  // Aptos para extra: efetivo disponível operacional
+  const deServico = efetivo.filter((m) => {
+    const b = bucketById.get(m.id);
+    if (b !== 'atividade_fim' && b !== 'atividade_meio') return false;
+    const s = (m.situacao || '').toLowerCase();
+    return s !== 'folga' && s !== 'pronto';
+  }).length;
+
+  const folga = efetivo.filter((m) => {
+    const b = bucketById.get(m.id);
+    if (b !== 'atividade_fim' && b !== 'atividade_meio') return false;
+    return (m.situacao || '').toLowerCase() === 'folga';
+  }).length;
+
   const aptosExtra = efetivoDisponivel;
-  const taxaProntidao = efetivoExistente > 0 ? Math.round((efetivoDisponivel / efetivoExistente) * 100) : 0;
+  const taxaProntidao =
+    efetivoExistente > 0 ? Math.round((efetivoDisponivel / efetivoExistente) * 100) : 0;
 
   // Distribuicao Postos
-  const postosOrder: PostoGraduacao[] = ['Cel', 'Ten-Cel', 'Maj', 'Cap', '1º Ten', '2º Ten', 'Subten', '1º Sgt', '2º Sgt', '3º Sgt', 'Cb', 'Sd'];
+  const postosOrder: PostoGraduacao[] = [
+    'Cel',
+    'Ten-Cel',
+    'Maj',
+    'Cap',
+    '1º Ten',
+    '2º Ten',
+    'Subten',
+    '1º Sgt',
+    '2º Sgt',
+    '3º Sgt',
+    'Cb',
+    'Sd',
+  ];
   const postosCount: { [key: string]: number } = {};
-  postosOrder.forEach(p => (postosCount[p] = 0));
-  efetivo.forEach(m => {
+  postosOrder.forEach((p) => (postosCount[p] = 0));
+  efetivo.forEach((m) => {
     if (postosCount[m.postoGraduacao] !== undefined) {
       postosCount[m.postoGraduacao]++;
     } else {
@@ -701,27 +1070,29 @@ export function calculateDashboardMetrics(efetivo: EfetivoMilitar[]): DashboardM
   });
 
   const distribuicaoPostos = postosOrder
-    .filter(p => postosCount[p] > 0)
-    .map(p => ({
+    .filter((p) => postosCount[p] > 0)
+    .map((p) => ({
       posto: p,
       quantidade: postosCount[p],
       percentual: total > 0 ? Math.round((postosCount[p] / total) * 100) : 0,
     }));
 
+  const currentMonthLabel = `${MESES_NOMES_PT[refDate.getMonth()].slice(0, 3)}/${refDate.getFullYear()}`;
   const ultimosAvisos: DashboardMetrics['ultimosAvisos'] = [
     {
       id: 'aviso-1',
       tipo: 'alerta',
       titulo: 'Descanso Obrigatório de 24h/48h',
       data: 'Hoje, 07:00',
-      descricao: 'Verificação automática de intervalos interjornadas para escalas de extra ativada.',
+      descricao:
+        'Verificação automática de intervalos interjornadas para escalas de extra ativada.',
     },
     {
       id: 'aviso-2',
       tipo: 'info',
       titulo: 'Militares em Férias e Licença',
-      data: 'Set/2026',
-      descricao: `${afastados} militar(es) do efetivo cadastrado estão atualmente afastados regulamentarmente.`,
+      data: currentMonthLabel,
+      descricao: `${afastados} militar(es) do efetivo cadastrado estão atualmente afastados ou à disposição.`,
     },
     {
       id: 'aviso-3',
@@ -729,26 +1100,46 @@ export function calculateDashboardMetrics(efetivo: EfetivoMilitar[]): DashboardM
       titulo: 'Prontidão Operacional Geral',
       data: 'Atualizado em tempo real',
       descricao: `${taxaProntidao}% do efetivo em condições de pronto emprego ou emprego imediato.`,
-    }
+    },
   ];
 
   return {
-    efetivoTotalPrevisto,
-    efetivoExistente,
-    efetivoDisponivel,
-    atividadeFimGeral,
-    atividadeMeio,
-    ltsCount,
-    feriasCount,
-    aDisposicaoCount,
-    totalEfetivo: total,
-    prontos,
-    deServicoHoje: deServico,
-    emFolga: folga,
-    afastados,
-    aptosExtra,
-    taxaProntidao,
-    distribuicaoPostos,
-    ultimosAvisos,
+    bucketById,
+    unmatchedActiveFeriasCount,
+    unmatchedActiveLtsCount,
+    unmatchedActiveDispensaCount,
+    unmatchedActiveLicencaCount,
+    metrics: {
+      efetivoTotalPrevisto,
+      efetivoExistente,
+      efetivoDisponivel,
+      atividadeFimGeral,
+      atividadeMeio,
+      ltsCount,
+      feriasCount,
+      aDisposicaoCount,
+      dispensasVigentesCount,
+      licencasEspeciaisCount,
+      decisaoJudicialCount,
+      ltsDispensasCount,
+      totalEfetivo: total,
+      prontos,
+      deServicoHoje: deServico,
+      emFolga: folga,
+      afastados,
+      aptosExtra,
+      taxaProntidao,
+      distribuicaoPostos,
+      ultimosAvisos,
+    },
   };
+}
+
+export function calculateDashboardMetrics(
+  efetivo: EfetivoMilitar[],
+  ferias: PrevisaoFerias[] = [],
+  dispensas: DispensaMedicaLTS[] = [],
+  quadroVagas?: QuadroVagasClassificacao
+): DashboardMetrics {
+  return classifyEfetivoSnapshot(efetivo, ferias, dispensas, quadroVagas).metrics;
 }
